@@ -48,9 +48,17 @@ class VolumeHudService : AccessibilityService() {
         private const val EXTRA_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
 
         @Volatile private var activeService:VolumeHudService?=null
-        fun testHud():Boolean {
+        fun isConnected():Boolean=activeService!=null
+        fun testHud(onResult:((Boolean)->Unit)?=null):Boolean {
             val svc=activeService ?: return false
-            svc.main.post{if(svc.shown)svc.scheduleDismiss()else svc.show(null)}
+            svc.main.post{
+                val ok=runCatching{
+                    if(activeService!==svc)false
+                    else if(svc.shown){svc.scheduleDismiss();svc.container?.visibility==View.VISIBLE}
+                    else {svc.show(null);svc.shown && svc.container?.visibility==View.VISIBLE}
+                }.getOrDefault(false)
+                onResult?.invoke(ok)
+            }
             return true
         }
         fun isEnabled(c: Context): Boolean {

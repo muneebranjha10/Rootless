@@ -165,7 +165,27 @@ class MainActivity : Activity() {
     private lateinit var footer:View
     private val pageGroups=linkedMapOf<Int,MutableList<View>>()
     private var currentPage=0
-    private val pageNames=listOf("Overview","Appearance","Colors & lighting","Layout & motion","Volume controls","About","Animation studio","Extra features")
+    private val pageNames=listOf("Overview","Appearance","Colors & lighting","Layout & motion","Volume controls","About","Animation studio","Extra features","Rootless setup")
+    private lateinit var setupStatus:TextView
+    private lateinit var setupHint:TextView
+    private lateinit var setupTest:Button
+    private lateinit var setupOpen:Button
+    private val setupHandler=android.os.Handler(android.os.Looper.getMainLooper())
+    private val setupPoll=object:Runnable{override fun run(){refreshSetup();setupHandler.postDelayed(this,800L)}}
+    private fun refreshSetup(){
+        if(!::setupStatus.isInitialized)return
+        val enabled=VolumeHudService.isEnabled(this)
+        val connected=enabled && VolumeHudService.isConnected()
+        setupStatus.text=when{connected->"●  Service connected";enabled->"●  Waiting for service";else->"○  Accessibility disabled"}
+        setupStatus.setTextColor(if(connected)0xff8ce6b2.toInt() else 0xffffcf86.toInt())
+        setupHint.text=when{connected->"Ready to test. Press a physical volume key after the test.";enabled->"Android has enabled the service but it is not connected yet. Reopen Accessibility settings if this persists.";else->"Open Accessibility settings and enable iOSVolume under installed or downloaded apps."}
+        setupOpen.text=if(enabled)"Manage / disable accessibility" else "Enable accessibility"
+        setupTest.isEnabled=connected
+        setupTest.alpha=if(connected)1f else .45f
+    }
+    private fun openSetupSettings(action:String){
+        runCatching{startActivity(android.content.Intent(action))}.onFailure{Toast.makeText(this,"This settings screen is unavailable on your device.",Toast.LENGTH_LONG).show()}
+    }
     private lateinit var atmosphere: SettingsAtmosphere
     private val panels=mutableListOf<LinearLayout>()
     private val glassViews=mutableListOf<View>()
@@ -569,12 +589,12 @@ class MainActivity : Activity() {
         hero=header
         menu=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         body.addView(menu,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(17)})
-        val entries=listOf(Triple("Appearance","Glass, blur and refraction","◈"),Triple("Colors & lighting","Fill, icons and edge glow","◉"),Triple("Layout & motion","Position, preview and animation","≋"),Triple("Volume controls","Mixer, calls and rootless setup","☷"),Triple("About","Privacy information","ⓘ"),Triple("Animation studio","Advanced spring and motion controls","↝"),Triple("Extra features","Gestures, speaker animations and battery options","✦"))
+        val entries=listOf(Triple("Appearance","Glass, blur and refraction","◈"),Triple("Colors & lighting","Fill, icons and edge glow","◉"),Triple("Layout & motion","Position, preview and animation","≋"),Triple("Volume controls","Mixer, calls and sound modes","☷"),Triple("About","Privacy information","ⓘ"),Triple("Animation studio","Advanced spring and motion controls","↝"),Triple("Extra features","Gestures, speaker animations and battery options","✦"))
         listOf(2,0,6,3,1,5,4).forEach{i->val item=entries[i];menu.addView(menuRow(item.first,item.second,item.third,i+1),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(11)})}
-        menu.addView(action("Rootless setup"){startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))},0,LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(12)})
+        menu.addView(menuRow("Rootless setup","Enable, test and troubleshoot","⚙",8),0,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(11)})
         menu.addView(action("Start here: choose your volume bar"){
             showPage(3,true)
-        },0,LinearLayout.LayoutParams(-1,dp(54)).apply{bottomMargin=dp(12)})
+        },1,LinearLayout.LayoutParams(-1,dp(54)).apply{bottomMargin=dp(12)})
         val appearance=section("Default material")
         themeChoice=GlassChoice(this,listOf("Frosted Glass","Live Blur","Liquid Glass")){update(settings.copy(theme=it))}
         appearance.addView(themeChoice,LinearLayout.LayoutParams(-1,dp(48)))
@@ -879,18 +899,40 @@ class MainActivity : Activity() {
         showModes=Switch(this).apply{text=tr("Sound / Vibrate / Silent");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showSoundModes=checked))}}
         listOf(showTabs,showSystem,showModes).forEach{visibility.addView(it,LinearLayout.LayoutParams(-1,dp(49)))}
         visibility.addView(text("System volume stays horizontal below the capsules. Hidden controls reduce the panel size.",12f,0xffaab7ca.toInt()))
-        val apps=section("Rootless setup")
         appsEnabled=Switch(this)
         chooseApps=Button(this)
-        apps.addView(text("Enable the iOSVolume accessibility service first. No root or LSPosed is required. If Android blocks the service, allow restricted settings in App info.",13f,0xffc8d3e3.toInt()))
-        apps.addView(action("Enable accessibility service"){startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))},LinearLayout.LayoutParams(-1,dp(48)))
-        apps.addView(action("Test real volume HUD"){if(!VolumeHudService.testHud())startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))},LinearLayout.LayoutParams(-1,dp(48)))
-        apps.addView(Switch(this).apply{text="Replace hardware volume keys";setTextColor(Color.WHITE);isChecked=RootlessOptions.replaceKeys(this@MainActivity);setOnCheckedChangeListener{_,v->RootlessOptions.set(this@MainActivity,"replaceKeys",v)}},LinearLayout.LayoutParams(-1,dp(52)))
-        apps.addView(text("Turn this off to keep the native volume panel. Passive observation depends on the device.",12f,0xffaab7ca.toInt()))
-        apps.addView(Switch(this).apply{text="Live window glass (Android 14+)";setTextColor(Color.WHITE);isEnabled=android.os.Build.VERSION.SDK_INT>=34;isChecked=RootlessOptions.capture(this@MainActivity);setOnCheckedChangeListener{_,v->RootlessOptions.set(this@MainActivity,"capture",v)}},LinearLayout.LayoutParams(-1,dp(52)))
-        apps.addView(text("Optional: samples only the active application window in memory while the volume HUD is visible. No saved images, node text, network uploads or lock-screen capture. Protected windows use the regular glass fallback.",12f,0xffaab7ca.toInt()))
-        apps.addView(action("System sound settings"){startActivity(android.content.Intent(android.provider.Settings.ACTION_SOUND_SETTINGS))},LinearLayout.LayoutParams(-1,dp(48)))
-        apps.addView(text("Per-app attenuation and privileged SystemUI hooks are unavailable without root. The mixer uses public Android audio controls.",12f,0xffaab7ca.toInt()))
+        val setup=section("1 · Connect iOSVolume")
+        setupStatus=text("Checking service…",19f,Color.WHITE,true)
+        setup.addView(setupStatus,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
+        setupHint=text("",13f,0xffc8d3e3.toInt())
+        setup.addView(setupHint,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        setupOpen=action("Enable accessibility"){openSetupSettings(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)}
+        setup.addView(setupOpen,LinearLayout.LayoutParams(-1,dp(50)))
+        setup.addView(text("No root, LSPosed or separate overlay permission is required. You control the service from Android settings.",12f,0xffaab7ca.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
+        val test=section("2 · Test your volume bar")
+        val testResult=text("The test shows the real accessibility overlay without changing volume.",13f,0xffc8d3e3.toInt())
+        test.addView(testResult,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        setupTest=action("Test real volume HUD"){
+            flushSettings()
+            val accepted=VolumeHudService.testHud{ok->
+                if(!isDestroyed)testResult.text=if(ok)"HUD opened. Now try the physical volume buttons and touch the bar." else "HUD could not open. Check the service and device restrictions."
+            }
+            testResult.text=if(accepted)"Testing overlay…" else "Service not connected. Enable Accessibility first."
+            refreshSetup()
+        }
+        test.addView(setupTest,LinearLayout.LayoutParams(-1,dp(50)))
+        val controls=section("3 · Rootless controls")
+        controls.addView(Switch(this).apply{text="Replace hardware volume keys";setTextColor(Color.WHITE);isChecked=RootlessOptions.replaceKeys(this@MainActivity);setOnCheckedChangeListener{_,v->RootlessOptions.set(this@MainActivity,"replaceKeys",v)}},LinearLayout.LayoutParams(-1,dp(52)))
+        controls.addView(text("Turn off to pass physical keys to Android. Passive volume observation may still show the custom HUD on supported devices.",12f,0xffaab7ca.toInt()))
+        controls.addView(Switch(this).apply{text="Live window glass (Android 14+)";setTextColor(Color.WHITE);isEnabled=android.os.Build.VERSION.SDK_INT>=34;isChecked=RootlessOptions.capture(this@MainActivity);setOnCheckedChangeListener{_,v->RootlessOptions.set(this@MainActivity,"capture",v)}},LinearLayout.LayoutParams(-1,dp(52)))
+        controls.addView(text(if(android.os.Build.VERSION.SDK_INT>=34)"Optional: samples only the active application window in memory while the HUD is visible. No saved images, node text, network uploads or lock-screen capture. Protected windows use the regular glass fallback." else "Live window sampling requires Android 14 or newer. The regular glass renderer is still available.",12f,0xffaab7ca.toInt()))
+        controls.addView(action("Customize appearance"){showPage(1,true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(10)})
+        val help=section("Troubleshooting")
+        help.addView(text("If Accessibility is blocked after sideloading, open App info, then the three-dot menu and Allow restricted settings if available. Return to Accessibility and enable iOSVolume. If your device stops the service, check the app battery settings and allow background activity if needed.",13f,0xffc8d3e3.toInt()))
+        help.addView(action("Open app info"){runCatching{startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+packageName)))}.onFailure{Toast.makeText(this,"Open app info from Android settings.",Toast.LENGTH_LONG).show()}},LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(10)})
+        help.addView(action("System sound settings"){openSetupSettings(android.provider.Settings.ACTION_SOUND_SETTINGS)},LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(8)})
+        val limits=section("Device compatibility")
+        limits.addView(text("Android 13 or newer. Android and manufacturer restrictions may prevent replacing the native volume panel. Per-app attenuation and privileged SystemUI hooks are unavailable without root. Disable the Accessibility service to stop the custom HUD entirely.",13f,0xffc8d3e3.toInt()))
         val about=section("About")
         about.addView(action("Language"){UiText.choose(this)},LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(8)})
         about.addView(text("1.3.1-rootless-beta1",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
@@ -904,7 +946,8 @@ class MainActivity : Activity() {
         pageGroups[2]=mutableListOf(colors,lighting)
         pageGroups[3]=mutableListOf(position,portraitLayout,landscapeLayout,landscapeExact,behavior,exact,ios,animations)
         pageGroups[7]=mutableListOf(featureProfiles)
-        pageGroups[4]=mutableListOf(visibility,apps)
+        pageGroups[4]=mutableListOf(visibility)
+        pageGroups[8]=mutableListOf(setup,test,controls,help,limits)
         pageGroups[5]=mutableListOf(about)
         pageGroups[6]=mutableListOf(studio,advanced,advancedLens,motionPresets)
         // Keep a single view instance for each setting; move call and cyan controls into their relevant menus.
@@ -928,7 +971,9 @@ class MainActivity : Activity() {
         }
         fitLabels(body)
         setContentView(root);root.requestApplyInsets()
-        render(false);applyTheme();showPage(savedInstanceState?.getInt("menu_page",0) ?: 0,false)
+        render(false);applyTheme();refreshSetup()
+        val firstPage=if(!VolumeHudService.isEnabled(this))8 else 0
+        showPage(savedInstanceState?.getInt("menu_page",firstPage) ?: firstPage,false)
         runCatching{window.setBackgroundBlurRadius(0)}
         root.post{
             if(!isDestroyed){welcome=WelcomeFlow(this);welcome?.show(false)}
@@ -955,9 +1000,10 @@ class MainActivity : Activity() {
         if(::screenScroll.isInitialized)screenScroll.animate().cancel()
         super.finish()
     }
-    override fun onResume(){super.onResume();resumeSandbox()}
-    override fun onPause(){if(::motionSandbox.isInitialized)motionSandbox.dispose();flushSettings();if(::atmosphere.isInitialized)atmosphere.pauseMotion();if(::preview.isInitialized)preview.stopDemo();if(::landscapeReferencePreview.isInitialized)landscapeReferencePreview.stopDemo();if(::opticsPreview.isInitialized)opticsPreview.stopDemo();super.onPause()}
+    override fun onResume(){super.onResume();resumeSandbox();setupHandler.removeCallbacks(setupPoll);setupPoll.run()}
+    override fun onPause(){setupHandler.removeCallbacks(setupPoll);if(::motionSandbox.isInitialized)motionSandbox.dispose();flushSettings();if(::atmosphere.isInitialized)atmosphere.pauseMotion();if(::preview.isInitialized)preview.stopDemo();if(::landscapeReferencePreview.isInitialized)landscapeReferencePreview.stopDemo();if(::opticsPreview.isInitialized)opticsPreview.stopDemo();super.onPause()}
     override fun onDestroy(){
+        setupHandler.removeCallbacks(setupPoll)
         navigationSerial++;pendingPage=null
         if(::screenScroll.isInitialized)screenScroll.animate().cancel()
         if(::motionSandbox.isInitialized)motionSandbox.dispose()
