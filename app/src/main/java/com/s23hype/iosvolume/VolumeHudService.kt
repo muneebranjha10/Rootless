@@ -114,7 +114,7 @@ class VolumeHudService : AccessibilityService() {
             }
         }
         root.viewTreeObserver.addOnPreDrawListener(listener);root.requestLayout();root.postInvalidateOnAnimation()
-        main.postDelayed({if(token==layoutGeneration && root===container && root.viewTreeObserver.isAlive){root.viewTreeObserver.removeOnPreDrawListener(listener);if(!ready())resetOverlayState()}},650L)
+        main.postDelayed({if(token==layoutGeneration && root===container){if(root.viewTreeObserver.isAlive)root.viewTreeObserver.removeOnPreDrawListener(listener);resetOverlayState()}},650L)
     }
     private var closing=false
     private var exitStarted=0L
@@ -352,6 +352,8 @@ private fun ensureOverlay() {
             y = rect.top
             windowAnimations = 0
             preferredRefreshRate=requestedHz
+            layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            setFitInsetsTypes(0)
             if (settings.lockscreenBar) {
                 flags = flags or WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
             }
