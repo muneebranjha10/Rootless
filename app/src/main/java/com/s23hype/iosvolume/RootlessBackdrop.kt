@@ -26,6 +26,8 @@ internal class RootlessBackdrop(
     private var running=false
     private var busy=false
     private var closed=false
+    private var lastWindowId=-1
+    private var lastBounds=Rect()
     private val tick=Runnable{capture()}
     fun configure(){
         if(closed)return
@@ -39,11 +41,10 @@ internal class RootlessBackdrop(
         if(closed || running || !RootlessOptions.capture(service) || !visible())return
         running=true;generation++;main.post(tick)
     }
-    fun stop(){
-        running=false;generation++;main.removeCallbacks(tick);clear()
-    }
+    fun pause(){running=false;generation++;main.removeCallbacks(tick)}
+    fun stop(){pause();lastWindowId=-1;lastBounds.setEmpty();clear()}
     fun close(){stop();closed=true;worker.shutdownNow()}
-    private fun next(){if(running && !closed)main.postDelayed(tick,400L)}
+    private fun next(){if(running && !closed){main.removeCallbacks(tick);main.postDelayed(tick,350L)}}
     private fun window():AccessibilityWindowInfo?=runCatching{
         service.windows.firstOrNull{it.type==AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive && it.displayId==android.view.Display.DEFAULT_DISPLAY}
     }.getOrNull()
@@ -52,16 +53,20 @@ internal class RootlessBackdrop(
         if(Build.VERSION.SDK_INT<34){stop();return}
         if(busy){next();return}
         val win=window()
-        if(win==null){clear();next();return}
+        if(win==null){stop();if(visible() && RootlessOptions.capture(service)){running=true;next()};return}
         val id=win.id;val bounds=Rect();win.getBoundsInScreen(bounds)
-        if(bounds.width()<=1 || bounds.height()<=1){clear();next();return}
+        if(bounds.width()<=1 || bounds.height()<=1){stop();if(visible() && RootlessOptions.capture(service)){running=true;next()};return}
+        if(lastWindowId!=id || lastBounds!=bounds){clear();lastWindowId=id;lastBounds.set(bounds)}
         val epoch=generation
         val radius=settings().blurRadiusDp.toFloat()*service.resources.displayMetrics.density
         busy=true
         try{
             service.takeScreenshotOfWindow(id,service.mainExecutor,object:AccessibilityService.TakeScreenshotCallback{
                 override fun onFailure(errorCode:Int){
-                    busy=false;if(epoch==generation){clear();next()}else if(running)next()
+                    busy=false
+                    // Secure/invalid window must never retain an old sample. Rate limiting is transient.
+                    if(epoch==generation && errorCode!=AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT)clear()
+                    if(running)next()
                 }
                 override fun onSuccess(result:AccessibilityService.ScreenshotResult){
                     val buffer=result.hardwareBuffer
@@ -78,19 +83,22 @@ internal class RootlessBackdrop(
                             val sh=(hardware.height*factor).toInt().coerceAtLeast(2)
                             val copy=hardware.copy(Bitmap.Config.ARGB_8888,false) ?: error("No bitmap")
                             sharp=if(copy.width==sw && copy.height==sh)copy else Bitmap.createScaledBitmap(copy,sw,sh,true).also{if(it!==copy)copy.recycle()}
-                            blurred=blur.apply(sharp!!,(radius*sw/bounds.width()).coerceAtLeast(1f))
+                            val source=sharp!!
+                            val bf=sqrt(120000.0/(source.width.toDouble()*source.height)).coerceAtMost(1.0)
+                            val small=Bitmap.createScaledBitmap(source,(source.width*bf).toInt().coerceAtLeast(2),(source.height*bf).toInt().coerceAtLeast(2),true)
+                            try{blurred=blur.apply(small,(radius*small.width/bounds.width()).coerceAtLeast(1f))}finally{if(small!==source)small.recycle()}
                         }catch(_:Exception){}finally{hardware.recycle()}
                         val a=sharp;val b=blurred
                         main.post{
                             busy=false
                             if(a!=null && b!=null && epoch==generation && running && visible() && RootlessOptions.capture(service) && window()?.id==id){
                                 publish(a,b,bounds,a.width.toFloat()/bounds.width(),a.height.toFloat()/bounds.height())
-                            }else{a?.recycle();b?.recycle();if(epoch==generation)clear()}
+                            }else{a?.recycle();b?.recycle();if(epoch==generation && running && window()?.id!=id)clear()}
                             if(running)next()
                         }
                     }}catch(_:Exception){hardware.recycle();busy=false;if(running)next()}
                 }
             })
-        }catch(_:Exception){busy=false;clear();next()}
+        }catch(_:Exception){busy=false;next()}
     }
 }

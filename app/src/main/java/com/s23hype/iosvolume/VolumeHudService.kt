@@ -37,7 +37,7 @@ class VolumeHudService : AccessibilityService() {
         private const val TAG = "iOSVolumeA11y"
         private const val FG_NOTIFICATION_ID = 1
         private const val FG_CHANNEL_ID = "hud_alive"
-        private const val HIDE_DELAY_MS = 260L
+        private const val EXIT_MAX_MS = 4000L
         private const val KEY_REPEAT_INITIAL_DELAY_MS = 500L
         private const val KEY_REPEAT_INTERVAL_MS = 100L
         private const val KEY_REPEAT_MAX_MS = 5000L
@@ -93,10 +93,17 @@ class VolumeHudService : AccessibilityService() {
     private var mixer: GlassMixerView? = null
     private var shown = false
     private var mixerClosing=false
+    private var closing=false
+    private var exitStarted=0L
+    private var lastSharp:android.graphics.Bitmap?=null
+    private var lastBlur:android.graphics.Bitmap?=null
+    private var lastCrop=android.graphics.Rect()
+    private var lastSx=1f
+    private var lastSy=1f
     private val backdrop by lazy { RootlessBackdrop(this, { shown && !isLocked() }, { settings },
         { sharp,blur,rect,sx,sy ->
-            if(shown && !isLocked()){capsule?.setBackdrop(blur,rect,sx,sy,sharp);mixer?.setBackdrop(sharp,rect,sx,sy,blur)}
-        }, {capsule?.clearBackdrop();mixer?.clearBackdrop()}) }
+            if(shown && !isLocked()){lastSharp=sharp;lastBlur=blur;lastCrop.set(rect);lastSx=sx;lastSy=sy;capsule?.setBackdrop(blur,rect,sx,sy,sharp);mixer?.setBackdrop(sharp,rect,sx,sy,blur)}
+        }, {lastSharp=null;lastBlur=null;capsule?.clearBackdrop();mixer?.clearBackdrop()}) }
     private fun readDisplaySettings():VolumeSettings {
         val size=screenSize()
         return VolumeSettings.read(this).forDisplay(size.x>size.y).copy(appVolume=false,appPackages=emptySet())
@@ -109,8 +116,13 @@ class VolumeHudService : AccessibilityService() {
 
     private val dismissRunnable = Runnable { hide() }
     private val mixerTimeout = Runnable { closeMixer() }
-    private val hideWindowRunnable = Runnable {
-        if (!shown) container?.visibility = View.GONE
+    private val hideWindowRunnable = object:Runnable {
+        override fun run(){
+            if(shown || !closing)return
+            if(capsule?.exitSettled()!=false || SystemClock.uptimeMillis()-exitStarted>=EXIT_MAX_MS){
+                closing=false;container?.visibility=View.GONE;backdrop.stop()
+            }else main.postDelayed(this,16L)
+        }
     }
     private var repeatDown: Boolean? = null
     private var repeatStartedAt = 0L
@@ -125,7 +137,7 @@ class VolumeHudService : AccessibilityService() {
     private val volumeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if(intent==null)return
-            if(intent.action==Intent.ACTION_SCREEN_OFF){hide();return}
+            if(intent.action==Intent.ACTION_SCREEN_OFF){resetOverlayState();return}
             if(audio.isVolumeFixed || (isLocked() && !settings.lockscreenBar) || dragApplyActive)return
             val changedStream=intent.getIntExtra(EXTRA_STREAM_TYPE,-1)
             if(!shown){
@@ -158,7 +170,7 @@ class VolumeHudService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if(isLocked())backdrop.stop()
+        if(isLocked()){backdrop.stop();if(!settings.lockscreenBar || mixer!=null)resetOverlayState()}
     }
     override fun onConfigurationChanged(newConfig:android.content.res.Configuration){
         super.onConfigurationChanged(newConfig)
@@ -407,19 +419,21 @@ private fun show(firstStepDown: Boolean?,observedStream:Int?=null): Boolean {
             return false
         }
         return try {
-            val cap = capsule ?: return true
-            val root = container ?: return true
+            val cap = capsule ?: return false
+            val root = container ?: return false
             main.removeCallbacks(hideWindowRunnable)
             root.visibility = View.VISIBLE
             cap.visibility = View.VISIBLE
-            cap.resumeFromMixer(fraction)
+            val reversing=closing
+            closing=false
+            if(reversing)cap.reopenWithVolume(fraction)else cap.prepareOpenLevel(fraction)
             cap.setAudioGlyph(VolumeRoute.icon(audio,stream), VolumeRoute.isCall(stream))
             cap.onLongPress = { if (mixer == null && !isLocked()) openMixer() }
             cap.onDoubleTapMute={if(!isLocked() && stream==AudioManager.STREAM_MUSIC)onMuteKey()}
             cap.onRouteClick={if(!isLocked()){val opened=Build.VERSION.SDK_INT>=34 && runCatching{android.media.MediaRouter2.getInstance(this).showSystemOutputSwitcher()}.getOrDefault(false);if(opened)hide()else openMixer()}}
             cap.onExpandedByTouch = { cancelDismiss() }
             cap.onAdjustmentFinished = { dragActive = false; scheduleDismiss() }
-            cap.open(settings.thinFirst)
+            if(!reversing)cap.open(settings.thinFirst)
             shown = true
             if(firstStepDown!=null){cap.hardwarePress();cap.setPressCount(1,if(firstStepDown)-1 else 1)}
             backdrop.start()
@@ -434,32 +448,19 @@ private fun show(firstStepDown: Boolean?,observedStream:Int?=null): Boolean {
     }
 
     private fun hide() {
-        backdrop.stop();mixerClosing=false;dragTargetFraction=-1f
+        if(!shown || closing)return
+        if(mixer!=null){closeMixer();return}
         stopKeyRepeat()
-        dragActive = false
-        dragApplyActive = false
+        dragTargetFraction=-1f;dragTargetStream=-1
+        dragActive=false;dragApplyActive=false
         main.removeCallbacks(dismissRunnable)
         main.removeCallbacks(mixerTimeout)
         main.removeCallbacks(hideWindowRunnable)
-        val m = mixer
-        if (m != null) {
-            mixer = null
-            container?.setOnTouchListener(null)
-            runCatching { container?.removeView(m) }
-            runCatching { m.dispose() }
-            capsule?.visibility = View.VISIBLE
-            resizeWindow(plannedCapsuleRect())
-            capsule?.translationY = 0f
-            capsule?.layoutParams=FrameLayout.LayoutParams(-1,-1)
-        }
-        val cap = capsule
-        if (cap != null && shown) {
-            cap.collapse()
-            main.postDelayed(hideWindowRunnable, HIDE_DELAY_MS)
-        } else {
-            container?.visibility = View.GONE
-        }
-        shown = false
+        // Freeze the last valid texture, rather than flashing the fallback while sliding out.
+        backdrop.pause()
+        shown=false;closing=true;exitStarted=SystemClock.uptimeMillis()
+        capsule?.collapse()
+        main.post(hideWindowRunnable)
     }
 
 private fun tearDown() {
@@ -470,7 +471,7 @@ private fun tearDown() {
     }
 
     private fun resetOverlayState() {
-        backdrop.stop();mixerClosing=false;dragTargetFraction=-1f
+        backdrop.stop();closing=false;mixerClosing=false;dragTargetFraction=-1f;dragTargetStream=-1
         stopKeyRepeat()
         dragActive = false
         dragApplyActive = false
@@ -671,13 +672,15 @@ private fun runDragApply() {
         val mixerRect = plannedMixerRect()
         val capRect=plannedCapsuleRect()
         val origin=cap.currentShape()
+        if(origin.isEmpty)origin.set(cap.restingShape(cap.displayedLevel(),capRect.width(),capRect.height()))
         origin.offset((capRect.left-mixerRect.left).toFloat(),(capRect.top-mixerRect.top).toFloat())
         view.setOrigin(origin,cap.displayedLevel())
+        lastSharp?.let{view.setBackdrop(it,lastCrop,lastSx,lastSy,lastBlur)}
         cap.layoutParams=FrameLayout.LayoutParams(capRect.width(),capRect.height()).apply{leftMargin=capRect.left;topMargin=capRect.top}
         view.onOpenSoundSettings = { openSoundSettings() }
         view.onMixerAdjust = { s, f -> onMixerAdjust(s, f) }
         view.onMixerAdjustFinished = { onMixerAdjustFinished() }
-        view.onRenderFailure = { hide() }
+        view.onRenderFailure = { resetOverlayState() }
         mixer = view
         cap.cancelGesture()
         container?.addView(view, FrameLayout.LayoutParams(
@@ -695,8 +698,9 @@ private fun runDragApply() {
         val size = screenSize()
         resizeWindow(android.graphics.Rect(0, 0, size.x, size.y))
         touchMixerTimeout()
+        // Both views would otherwise draw the same capsule on the first morph frame.
+        cap.visibility = View.INVISIBLE
         view.open()
-        view.postOnAnimation { if (mixer===view && !mixerClosing) cap.visibility = View.INVISIBLE }
     }
     private fun currentFraction(): Float = runCatching {
         audio.getStreamVolume(stream).toFloat() / maxVolume.coerceAtLeast(1)
@@ -726,12 +730,12 @@ private fun runDragApply() {
             mixer=null;mixerClosing=false
             container?.removeView(view);runCatching{view.dispose()}
             cap?.let{
-                it.layoutParams=FrameLayout.LayoutParams(-1,-1)
+                it.layoutParams=FrameLayout.LayoutParams(rect.width(),rect.height())
                 it.translationY=0f
-                it.visibility=View.VISIBLE
                 it.resumeFromMixer(currentFraction())
+                it.visibility=View.VISIBLE
                 it.setAudioGlyph(VolumeRoute.icon(audio,stream),VolumeRoute.isCall(stream))
-                if(it.compactBeforeTouch)it.shrinkToEdge()
+                // The mixer returns to a full capsule; do not immediately snap to a thin rail.
                 it.compactBeforeTouch=false
             }
             resizeWindow(rect)
@@ -743,13 +747,13 @@ private fun runDragApply() {
         val intent = android.content.Intent(
             android.provider.Settings.ACTION_SOUND_SETTINGS
         ).apply { addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK) }
-        hide()
+        resetOverlayState()
         runCatching { startActivity(intent) }
     }
 
     private fun scheduleDismiss() {
         main.removeCallbacks(dismissRunnable)
-        if (mixer != null) return // Mixer has its own inactivity timeout.
+        if (mixer != null) {if(!mixerClosing)touchMixerTimeout();return} // Mixer owns its timeout.
         val delay = when (settings.hudDuration) {
             1 -> 3000L
             2 -> 5000L
