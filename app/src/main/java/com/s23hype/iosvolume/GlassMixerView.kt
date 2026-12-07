@@ -327,7 +327,7 @@ internal class GlassMixerView(
         // Refresh both when a new capture arrives, even when no volume changes.
         postInvalidateOnAnimation()
     }
-    fun open() { runCatching{View::class.java.getMethod("setRequestedFrameRate",Float::class.javaPrimitiveType).invoke(this,120f)};returning=false;animateTo(1f,if(horizontalBar)430L else 620L,true,null) }
+    fun open() { returning=false;animateTo(1f,if(horizontalBar)430L else 620L,true,null) }
     fun closeAnimated(done:()->Unit) {
         active=-1;modePress=-1;tabPressed=false
         pageAnimator?.cancel();returnPageBlend=pageBlend;returning=true;returnStart=progress.coerceAtLeast(.001f)
@@ -336,9 +336,8 @@ internal class GlassMixerView(
     }
     private fun animateTo(to:Float,ms:Long,opening:Boolean,done:(()->Unit)?) {
         animator?.removeAllListeners(); animator?.cancel()
-        val distance=kotlin.math.abs(to-progress).coerceIn(0f,1f)
         animator=ValueAnimator.ofFloat(progress,to).apply {
-            duration=(ms*distance).toLong().coerceAtLeast(80L)
+            duration=ms
             interpolator=if(opening) android.view.animation.PathInterpolator(.22f,.65f,.24f,1f) else if(horizontalBar)android.view.animation.PathInterpolator(.20f,.76f,.24f,1f) else android.view.animation.PathInterpolator(.24f,.62f,.30f,1f)
             addUpdateListener { progress=it.animatedValue as Float; postInvalidateOnAnimation() }
             if(done!=null) addListener(object:android.animation.AnimatorListenerAdapter(){

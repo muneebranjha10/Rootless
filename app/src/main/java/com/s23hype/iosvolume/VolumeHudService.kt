@@ -93,6 +93,29 @@ class VolumeHudService : AccessibilityService() {
     private var mixer: GlassMixerView? = null
     private var shown = false
     private var mixerClosing=false
+    private var layoutGeneration=0
+    private var requestedHz=0f
+    private fun refreshPreference():Float=runCatching{
+        val display=wm.defaultDisplay;val mode=display.mode
+        display.supportedModes.filter{it.physicalWidth==mode.physicalWidth && it.physicalHeight==mode.physicalHeight && it.refreshRate<=121f}.maxOfOrNull{it.refreshRate} ?: display.refreshRate
+    }.getOrDefault(0f)
+    private fun awaitLayout(root:FrameLayout, target:android.graphics.Rect, ready:()->Boolean, done:()->Unit){
+        val token=++layoutGeneration
+        val started=SystemClock.uptimeMillis()
+        val listener=object:android.view.ViewTreeObserver.OnPreDrawListener{
+            override fun onPreDraw():Boolean{
+                if(token!=layoutGeneration || root!==container){if(root.viewTreeObserver.isAlive)root.viewTreeObserver.removeOnPreDrawListener(this);return true}
+                val xy=IntArray(2);root.getLocationOnScreen(xy)
+                val laidOut=root.width==target.width() && root.height==target.height() && kotlin.math.abs(xy[0]-target.left)<=dp(5f) && kotlin.math.abs(xy[1]-target.top)<=dp(5f) && ready()
+                if(!laidOut && SystemClock.uptimeMillis()-started<450L){root.postInvalidateOnAnimation();return false}
+                if(root.viewTreeObserver.isAlive)root.viewTreeObserver.removeOnPreDrawListener(this)
+                if(laidOut){layoutGeneration++;done()} else main.post{if(token==layoutGeneration)resetOverlayState()}
+                return laidOut
+            }
+        }
+        root.viewTreeObserver.addOnPreDrawListener(listener);root.requestLayout();root.postInvalidateOnAnimation()
+        main.postDelayed({if(token==layoutGeneration && root===container && root.viewTreeObserver.isAlive){root.viewTreeObserver.removeOnPreDrawListener(listener);if(!ready())resetOverlayState()}},650L)
+    }
     private var closing=false
     private var exitStarted=0L
     private var lastSharp:android.graphics.Bitmap?=null
@@ -151,7 +174,7 @@ class VolumeHudService : AccessibilityService() {
             if(lastObserved==level)return
             lastObserved=level
             capsule?.setAudioGlyph(VolumeRoute.icon(audio,stream),VolumeRoute.isCall(stream))
-            capsule?.syncActualVolume(level.toFloat()/maxVolume.coerceAtLeast(1))
+            if(mixer==null)capsule?.syncActualVolume(level.toFloat()/maxVolume.coerceAtLeast(1))
             scheduleDismiss()
         }
     }
@@ -315,6 +338,7 @@ private fun ensureOverlay() {
         cap.setAudioGlyph(VolumeRoute.icon(audio,stream), VolumeRoute.isCall(stream))
         appliedSettings = settings
         val rect = plannedCapsuleRect()
+        requestedHz=refreshPreference()
         val lp = WindowManager.LayoutParams(
             rect.width(), rect.height(),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -327,6 +351,7 @@ private fun ensureOverlay() {
             x = rect.left
             y = rect.top
             windowAnimations = 0
+            preferredRefreshRate=requestedHz
             if (settings.lockscreenBar) {
                 flags = flags or WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
             }
@@ -341,6 +366,7 @@ private fun ensureOverlay() {
             visibility = View.GONE
         }
         wm.addView(root, lp)
+        RefreshTarget.request(root,requestedHz);RefreshTarget.request(cap,requestedHz)
         container = root
         params = lp
         capsule = cap
@@ -449,6 +475,7 @@ private fun show(firstStepDown: Boolean?,observedStream:Int?=null): Boolean {
 
     private fun hide() {
         if(!shown || closing)return
+        if(capsule?.touchInProgress()==true && mixer==null){scheduleDismiss();return}
         if(mixer!=null){closeMixer();return}
         stopKeyRepeat()
         dragTargetFraction=-1f;dragTargetStream=-1
@@ -471,6 +498,7 @@ private fun tearDown() {
     }
 
     private fun resetOverlayState() {
+        layoutGeneration++
         backdrop.stop();closing=false;mixerClosing=false;dragTargetFraction=-1f;dragTargetStream=-1
         stopKeyRepeat()
         dragActive = false
@@ -502,7 +530,7 @@ private fun tearDown() {
         val moved=adjustChecked(down)
         refreshFromAudio(haptic=true)
         capsule?.setAudioGlyph(VolumeRoute.icon(audio,stream),VolumeRoute.isCall(stream))
-        capsule?.hardwarePress();capsule?.setPressCount(2,if(down)-1 else 1)
+        if(mixer==null && capsule?.touchInProgress()!=true){capsule?.shrinkToEdge();capsule?.hardwarePress();capsule?.setPressCount(2,if(down)-1 else 1)}
         if(!moved)capsule?.pulseAtLimit()
         mixer?.refreshLevels(true)
         scheduleDismiss()
@@ -550,7 +578,7 @@ private fun refreshFromAudio(haptic: Boolean = false): Float {
         lastObserved = current
         val fraction = current.toFloat() / maxVolume
         if (haptic && before >= 0 && before != current) capsule?.volumeStepHaptic()
-        if (!dragApplyActive) capsule?.syncActualVolume(fraction)
+        if (!dragApplyActive && mixer==null) capsule?.syncActualVolume(fraction)
         return fraction
     }
 
@@ -661,6 +689,7 @@ private fun runDragApply() {
         if (mixer != null || capsule == null || mixerClosing) return
         if (isLocked()) return // Expanded mixer stays off while locked.
         val cap = capsule ?: return
+        val root=container ?: return
         val view = GlassMixerView(
             this, audio,
             if (settings.horizontalBar) settings.landscapePositionX > .5f else settings.right,
@@ -673,7 +702,9 @@ private fun runDragApply() {
         val capRect=plannedCapsuleRect()
         val origin=cap.currentShape()
         if(origin.isEmpty)origin.set(cap.restingShape(cap.displayedLevel(),capRect.width(),capRect.height()))
-        origin.offset((capRect.left-mixerRect.left).toFloat(),(capRect.top-mixerRect.top).toFloat())
+        val capXY=IntArray(2);cap.getLocationOnScreen(capXY)
+        val screenOrigin=android.graphics.RectF(origin).apply{offset(capXY[0].toFloat(),capXY[1].toFloat())}
+        origin.offset((capXY[0]-mixerRect.left).toFloat(),(capXY[1]-mixerRect.top).toFloat())
         view.setOrigin(origin,cap.displayedLevel())
         lastSharp?.let{view.setBackdrop(it,lastCrop,lastSx,lastSy,lastBlur)}
         cap.layoutParams=FrameLayout.LayoutParams(capRect.width(),capRect.height()).apply{leftMargin=capRect.left;topMargin=capRect.top}
@@ -696,11 +727,19 @@ private fun runDragApply() {
             } else false
         }
         val size = screenSize()
-        resizeWindow(android.graphics.Rect(0, 0, size.x, size.y))
+        val target=android.graphics.Rect(0,0,size.x,size.y)
+        main.removeCallbacks(dismissRunnable)
+        RefreshTarget.request(view,requestedHz)
+        awaitLayout(root,target,{view.width==mixerRect.width() && view.height==mixerRect.height()}){
+            if(mixer===view && !mixerClosing){
+                val xy=IntArray(2);view.getLocationOnScreen(xy)
+                view.setOrigin(android.graphics.RectF(screenOrigin).apply{offset(-xy[0].toFloat(),-xy[1].toFloat())},cap.displayedLevel())
+                cap.visibility=View.INVISIBLE
+                view.postOnAnimation{if(mixer===view && !mixerClosing)view.open()}
+            }
+        }
+        resizeWindow(target)
         touchMixerTimeout()
-        // Both views would otherwise draw the same capsule on the first morph frame.
-        cap.visibility = View.INVISIBLE
-        view.open()
     }
     private fun currentFraction(): Float = runCatching {
         audio.getStreamVolume(stream).toFloat() / maxVolume.coerceAtLeast(1)
@@ -718,28 +757,31 @@ private fun runDragApply() {
         main.removeCallbacks(mixerTimeout)
         val cap=capsule
         val rect=plannedCapsuleRect()
-        val mRect=plannedMixerRect()
+        val root=container ?: return
+        val xy=IntArray(2);view.getLocationOnScreen(xy)
         val fraction=currentFraction()
         if(cap!=null){
             val origin=cap.restingShape(fraction,rect.width(),rect.height())
-            origin.offset((rect.left-mRect.left).toFloat(),(rect.top-mRect.top).toFloat())
+            origin.offset((rect.left-xy[0]).toFloat(),(rect.top-xy[1]).toFloat())
             view.setOrigin(origin,fraction)
         }
         view.closeAnimated{
             if(mixer!==view)return@closeAnimated
-            mixer=null;mixerClosing=false
-            container?.removeView(view);runCatching{view.dispose()}
-            cap?.let{
-                it.layoutParams=FrameLayout.LayoutParams(rect.width(),rect.height())
-                it.translationY=0f
-                it.resumeFromMixer(currentFraction())
-                it.visibility=View.VISIBLE
-                it.setAudioGlyph(VolumeRoute.icon(audio,stream),VolumeRoute.isCall(stream))
-                // The mixer returns to a full capsule; do not immediately snap to a thin rail.
-                it.compactBeforeTouch=false
+            cap?.layoutParams=FrameLayout.LayoutParams(rect.width(),rect.height())
+            awaitLayout(root,rect,{cap==null || (cap.width==rect.width() && cap.height==rect.height())}){
+                if(mixer===view){
+                    mixer=null;mixerClosing=false
+                    cap?.let{
+                        it.translationY=0f
+                        it.resumeFromMixer(currentFraction())
+                        it.setAudioGlyph(VolumeRoute.icon(audio,stream),VolumeRoute.isCall(stream))
+                        it.visibility=View.VISIBLE
+                    }
+                    view.dispose();root.removeView(view)
+                    scheduleDismiss()
+                }
             }
             resizeWindow(rect)
-            scheduleDismiss()
         }
     }
 
@@ -754,6 +796,7 @@ private fun runDragApply() {
     private fun scheduleDismiss() {
         main.removeCallbacks(dismissRunnable)
         if (mixer != null) {if(!mixerClosing)touchMixerTimeout();return} // Mixer owns its timeout.
+        if(capsule?.touchInProgress()==true)return
         val delay = when (settings.hudDuration) {
             1 -> 3000L
             2 -> 5000L

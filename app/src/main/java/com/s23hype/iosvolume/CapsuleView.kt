@@ -136,7 +136,6 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         stretchTarget=0f;stretchUntil=0L;holdTarget=0f
         start()
     }
-    var compactBeforeTouch=false
     var onLongPress: (() -> Unit)? = null
     private var downX=0f
     private var longFired=false
@@ -318,7 +317,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         titleVisible=false;compactTouch=false;temporaryExpansion=false;removeCallbacks(expandThin)
         velocity=0f;edgePulse=0f;edgeVelocity=0f;edgePulseTarget=0f;edgeUntil=0L;exactHeld=0f;exactHeldVelocity=0f
         val useCompact=startCompact && !palette.keepFull
-        shown = 0f; expanded = if (useCompact) 0f else 1f; showTarget = 1f
+        shown = .04f; expanded = if (useCompact) 0f else 1f; showTarget = 1f
         holdSqueeze=0f;holdTarget=0f;holdVelocity=0f
         shapeVelocity=0f; showVelocity=0f; removeCallbacks(compact)
         liquid.reset(level);waveMoving=false
@@ -369,8 +368,9 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         level=value.coerceIn(0f,1f);target=level;velocity=0f;liquid.reset(level)
     }
     fun reopenWithVolume(value:Float){
-        showTarget=1f;target=value.coerceIn(0f,1f);start()
+        reopen();setVolume(value)
     }
+    override fun onTouchEvent(event: MotionEvent): Boolean = handle(event)
     fun reopen(){
         showTarget=1f
         expandTarget=if(compactMode)0f else 1f
@@ -465,7 +465,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             }
             if(compactMode && expanded<.50f && expandTarget==0f)titleVisible=false
             waveMoving=if(motionStyle==0 || (liquid.waveScale<=0f && motionStyle!=2)){liquid.reset(level);false}else liquid.advance(level,elapsed)
-            postInvalidateOnAnimation()
+            invalidate()
             if (!waveMoving && abs(exactHeld-heldTarget)<.002f && abs(exactHeldVelocity)<.01f && abs(holdSqueeze-holdTarget)<.002f && abs(holdVelocity)<.01f && abs(shown-showTarget)<.002f && abs(showVelocity)<.01f && abs(expanded-expandTarget)<.002f && abs(shapeVelocity)<.01f && abs(level-target)<.002f && abs(velocity)<.01f && abs(stretch-stretchTarget)<.002f && abs(stretchVelocity)<.01f && (dragging || stretchTarget==0f) && edgePulseTarget==0f && abs(edgePulse)<.003f && abs(edgeVelocity)<.02f) { exactHeld=heldTarget;exactHeldVelocity=0f;shown=showTarget; expanded=expandTarget; level=target; stretch=stretchTarget; edgePulse=0f; edgeVelocity=0f; ticking=false; invalidate() }
             if (ticking) postOnAnimation(this)
         }
@@ -473,7 +473,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private val cadence=RenderCadence("Capsule")
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (broken || shown<=.003f) return
+        if (broken || (showTarget==0f && shown<=.003f)) return
         val drawStarted=System.nanoTime()
         try { drawCapsule(canvas); drawBluetoothPulse(canvas); cadence.record(drawStarted); if (!handedOff && !readyPosted && shown >= .32f && (if(palette.exactLandscapeMode)width >= dp(110f) && height >= dp(32f) else if(horizontalBar)width >= dp(180f) && height >= dp(72f) else width >= dp(65f) && height >= dp(190f))) { readyPosted = true; post { frameReady(); readyPosted = false } } } catch (e: Throwable) { broken = true; android.util.Log.e("iOSVolume", "Glass shader failed", e); post { failure() } }
     }
@@ -695,7 +695,6 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         edgeGlow.rim(c,shape,radius,true,vis,expansion,progress,glowPulse);lastShape.set(shape)
         drawVolumeTitle(c,expansion,vis)
     }
-    override fun onTouchEvent(event: MotionEvent): Boolean = handle(event)
     fun handle(e: MotionEvent): Boolean {
         if(palette.exactLandscapeMode)return handleLandscapeGlass(e)
         when(e.actionMasked) {
@@ -706,7 +705,6 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
                 else e.y>=shape.top-dp(10f) && e.y<=shape.bottom+dp(10f) && abs(e.x-shape.centerX())<=dp(24f)
                 if(!shape.contains(e.x,e.y) && !compactHit){doubleTap.reset();return false}
                 val wasCompact=compactMode
-                compactBeforeTouch=wasCompact
                 tapDownAt=e.eventTime
                 dragging=true;compactTouch=wasCompact;temporaryExpansion=false;presses=0;edgePulseTarget=0f;edgeUntil=0L
                 onExpandedByTouch?.invoke();removeCallbacks(compact)
