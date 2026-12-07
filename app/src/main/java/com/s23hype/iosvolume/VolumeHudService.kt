@@ -1,0 +1,843 @@
+package com.s23hype.iosvolume
+
+import android.accessibilityservice.AccessibilityService
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.content.pm.ServiceInfo
+import android.graphics.PixelFormat
+import android.graphics.Point
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.Log
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.widget.FrameLayout
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
+
+class VolumeHudService : AccessibilityService() {
+
+    companion object {
+        private const val TAG = "iOSVolumeA11y"
+        private const val FG_NOTIFICATION_ID = 1
+        private const val FG_CHANNEL_ID = "hud_alive"
+        private const val HIDE_DELAY_MS = 260L
+        private const val KEY_REPEAT_INITIAL_DELAY_MS = 500L
+        private const val KEY_REPEAT_INTERVAL_MS = 100L
+        private const val KEY_REPEAT_MAX_MS = 5000L
+        private const val MAX_DRAG_REPOSTS = 8
+        private const val ACTION_VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+        private const val ACTION_STREAM_MUTE_CHANGED = "android.media.STREAM_MUTE_CHANGED_ACTION"
+        private const val EXTRA_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+        private const val EXTRA_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
+
+        @Volatile private var activeService:VolumeHudService?=null
+        fun testHud():Boolean {
+            val svc=activeService ?: return false
+            svc.main.post{if(svc.shown)svc.scheduleDismiss()else svc.show(null)}
+            return true
+        }
+        fun isEnabled(c: Context): Boolean {
+            val enabled = Settings.Secure.getString(
+                c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ).orEmpty()
+            return enabled.split(":").any {
+                it == "${c.packageName}/.VolumeHudService" ||
+                    it == "${c.packageName}/com.s23hype.iosvolume.VolumeHudService"
+            }
+        }
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val dragApplyThread = HandlerThread("VolumeApply").apply { start() }
+    private val dragApplyHandler = Handler(dragApplyThread.looper)
+    @Volatile private var dragTargetFraction = -1f
+    @Volatile private var dragTargetStream = -1
+    private val dragApplyScheduled = AtomicBoolean(false)
+    private val dragApplyRunnable = Runnable { runDragApply() }
+    @Volatile private var dragActive = false
+    @Volatile private var dragApplyActive = false
+    @Volatile private var dragReposts = 0
+    private val audio by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    private val wm by lazy { getSystemService(Context.WINDOW_SERVICE) as WindowManager }
+
+    private var settings = VolumeSettings()
+    private var appliedSettings: VolumeSettings? = null
+    private var container: FrameLayout? = null
+    private var params: WindowManager.LayoutParams? = null
+    private var capsule: CapsuleView? = null
+    private var mixer: GlassMixerView? = null
+    private var shown = false
+    private var mixerClosing=false
+    private val backdrop by lazy { RootlessBackdrop(this, { shown && !isLocked() }, { settings },
+        { sharp,blur,rect,sx,sy ->
+            if(shown && !isLocked()){capsule?.setBackdrop(blur,rect,sx,sy,sharp);mixer?.setBackdrop(sharp,rect,sx,sy,blur)}
+        }, {capsule?.clearBackdrop();mixer?.clearBackdrop()}) }
+    private fun readDisplaySettings():VolumeSettings {
+        val size=screenSize()
+        return VolumeSettings.read(this).forDisplay(size.x>size.y).copy(appVolume=false,appPackages=emptySet())
+    }
+    private var overlayReady = false
+    @Volatile private var stream = AudioManager.STREAM_MUSIC
+    @Volatile private var maxVolume = 15
+    @Volatile private var minVolume = 0
+    private var lastObserved = -1
+
+    private val dismissRunnable = Runnable { hide() }
+    private val mixerTimeout = Runnable { closeMixer() }
+    private val hideWindowRunnable = Runnable {
+        if (!shown) container?.visibility = View.GONE
+    }
+    private var repeatDown: Boolean? = null
+    private var repeatStartedAt = 0L
+    private val keyRepeatRunnable=object:Runnable{
+        override fun run(){
+            val down=repeatDown ?: return
+            if(!shown || SystemClock.uptimeMillis()-repeatStartedAt>KEY_REPEAT_MAX_MS){stopKeyRepeat();return}
+            runCatching{step(down)}
+            if(repeatDown!=null)main.postDelayed(this,KEY_REPEAT_INTERVAL_MS)
+        }
+    }
+    private val volumeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if(intent==null)return
+            if(intent.action==Intent.ACTION_SCREEN_OFF){hide();return}
+            if(audio.isVolumeFixed || (isLocked() && !settings.lockscreenBar) || dragApplyActive)return
+            val changedStream=intent.getIntExtra(EXTRA_STREAM_TYPE,-1)
+            if(!shown){
+                if(changedStream>=0 && VolumeRoute.supported(changedStream) && !VolumeRoute.isRemote(changedStream))show(null,changedStream)
+                return
+            }
+            mixer?.refreshLevels()
+            if(changedStream!=-1 && changedStream!=stream)return
+            val level=runCatching{audio.getStreamVolume(stream)}.getOrDefault(-1)
+            if(level<0)return
+            if(lastObserved==level)return
+            lastObserved=level
+            capsule?.setAudioGlyph(VolumeRoute.icon(audio,stream),VolumeRoute.isCall(stream))
+            capsule?.syncActualVolume(level.toFloat()/maxVolume.coerceAtLeast(1))
+            scheduleDismiss()
+        }
+    }
+    private var volumeReceiverRegistered = false
+
+    override fun onServiceConnected() {
+        settings = readDisplaySettings()
+        activeService=this
+        backdrop.configure()
+        startStayAlive()
+        registerVolumeObserver()
+        registerSettingsListener()
+        runCatching { ensureOverlay() }.onFailure {
+            Log.w(TAG, "Overlay pre-creation failed (will retry on first key press)", it)
+        }
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if(isLocked())backdrop.stop()
+    }
+    override fun onConfigurationChanged(newConfig:android.content.res.Configuration){
+        super.onConfigurationChanged(newConfig)
+        resetOverlayState();settings=readDisplaySettings()
+    }
+
+    override fun onInterrupt() {
+        hide()
+    }
+
+    override fun onDestroy() {
+        if(activeService===this)activeService=null
+        unregisterVolumeObserver()
+        unregisterSettingsListener()
+        tearDown()
+        backdrop.close()
+        runCatching { dragApplyThread.quitSafely() }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        super.onDestroy()
+    }
+
+    private fun startStayAlive() {
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    FG_CHANNEL_ID, "iOSVolume HUD",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Keeps the volume panel ready in the background"
+                    setShowBadge(false)
+                }
+                nm.createNotificationChannel(channel)
+            }
+            val openApp = PendingIntent.getActivity(
+                this, 0, Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = Notification.Builder(this, FG_CHANNEL_ID)
+                .setContentTitle("iOSVolume")
+                .setContentText("Volume panel is ready")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentIntent(openApp)
+                .setOngoing(true)
+                .build()
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(
+                    FG_NOTIFICATION_ID, notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                startForeground(FG_NOTIFICATION_ID, notification)
+            }
+        }.onFailure { Log.w(TAG, "Foreground promotion failed", it) }
+    }
+
+    private fun registerVolumeObserver() {
+        if (volumeReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(ACTION_VOLUME_CHANGED)
+            addAction(ACTION_STREAM_MUTE_CHANGED)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        runCatching {
+            registerReceiver(volumeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            volumeReceiverRegistered = true
+        }.onFailure { Log.w(TAG, "Volume observer registration failed", it) }
+    }
+
+    private fun unregisterVolumeObserver() {
+        if (!volumeReceiverRegistered) return
+        volumeReceiverRegistered = false
+        runCatching { unregisterReceiver(volumeReceiver) }
+    }
+
+    override fun onKeyEvent(event:KeyEvent):Boolean{
+        if(audio.isVolumeFixed || !RootlessOptions.replaceKeys(this) || (isLocked()&&!settings.lockscreenBar))return false
+        if(event.keyCode==KeyEvent.KEYCODE_VOLUME_MUTE){
+            if(event.action!=KeyEvent.ACTION_DOWN || event.repeatCount>0)return false
+            return runCatching{onMuteKey()}.getOrDefault(false)
+        }
+        if(event.keyCode!=KeyEvent.KEYCODE_VOLUME_DOWN && event.keyCode!=KeyEvent.KEYCODE_VOLUME_UP)return false
+        val down=event.keyCode==KeyEvent.KEYCODE_VOLUME_DOWN
+        return when(event.action){
+            KeyEvent.ACTION_DOWN -> if(event.repeatCount>0)repeatDown==down else{
+                val consumed=onVolumeKeySafe(down)
+                if(consumed)startKeyRepeat(down)
+                consumed
+            }
+            KeyEvent.ACTION_UP -> {val consumed=repeatDown==down;if(consumed)stopKeyRepeat();consumed}
+            else -> false
+        }
+    }
+
+    private fun startKeyRepeat(down: Boolean) {
+        stopKeyRepeat()
+        repeatDown = down
+        repeatStartedAt = SystemClock.uptimeMillis()
+        main.postDelayed(keyRepeatRunnable, KEY_REPEAT_INITIAL_DELAY_MS)
+    }
+
+    private fun stopKeyRepeat() {
+        repeatDown = null
+        main.removeCallbacks(keyRepeatRunnable)
+    }
+    private fun onVolumeKeySafe(down: Boolean): Boolean {
+        return try {
+            val ok = onVolumeKey(down)
+            if (!ok) Log.w(TAG, "Volume key not consumed (show failed); passing to stock panel")
+            ok
+        } catch (t: Throwable) {
+            Log.w(TAG, "Volume key handling failed; passing to stock panel", t)
+            resetOverlayState()
+            false
+        }
+    }
+
+    private fun onVolumeKey(down:Boolean):Boolean{
+        if(!shown)return show(down)
+        return step(down)
+    }
+    private fun onMuteKey():Boolean{
+        if(!shown && !show(null))return false
+        val before=runCatching{audio.isStreamMute(stream)}.getOrNull() ?: return false
+        runCatching{audio.adjustStreamVolume(stream,AudioManager.ADJUST_TOGGLE_MUTE,0)}
+        val changed=runCatching{audio.isStreamMute(stream)!=before}.getOrDefault(false)
+        refreshFromAudio();scheduleDismiss()
+        return changed
+    }
+
+private fun ensureOverlay() {
+        if (overlayReady && container != null && capsule != null) return
+        resetOverlayState()
+        val fraction = runCatching {
+            val s = chooseStream()
+            val mx = audio.getStreamMaxVolume(s).coerceAtLeast(1)
+            audio.getStreamVolume(s).toFloat() / mx
+        }.getOrDefault(0f)
+        val cap = CapsuleView(this, fraction, ::onCapsuleAdjust, {hide();runCatching{audio.adjustStreamVolume(stream,AudioManager.ADJUST_SAME,AudioManager.FLAG_SHOW_UI)}}, {})
+        cap.setStyle(settings)
+        cap.setAudioGlyph(VolumeRoute.icon(audio,stream), VolumeRoute.isCall(stream))
+        appliedSettings = settings
+        val rect = plannedCapsuleRect()
+        val lp = WindowManager.LayoutParams(
+            rect.width(), rect.height(),
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            x = rect.left
+            y = rect.top
+            windowAnimations = 0
+            if (settings.lockscreenBar) {
+                flags = flags or WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+            }
+        }
+        val root = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            addView(cap, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+            ))
+            visibility = View.GONE
+        }
+        wm.addView(root, lp)
+        container = root
+        params = lp
+        capsule = cap
+        overlayReady = true
+    }
+
+    private fun applySettingsIfChanged() {
+        if (appliedSettings == settings) return
+        val old = appliedSettings
+        appliedSettings = settings
+        capsule?.setStyle(settings)
+        mixer?.setAppSettings(settings)
+        val positionChanged = old == null ||
+            old.right != settings.right || old.height != settings.height ||
+            old.horizontalBar != settings.horizontalBar ||
+            old.landscapeX != settings.landscapeX || old.landscapeY != settings.landscapeY ||
+            old.portraitX != settings.portraitX || old.portraitY != settings.portraitY ||
+            old.exactIosBar != settings.exactIosBar || old.compactSize != settings.compactSize || old.exactLandscapeMode!=settings.exactLandscapeMode || old.landscapeShowRouteButton!=settings.landscapeShowRouteButton || old.landscapeShowLabel!=settings.landscapeShowLabel
+        if (positionChanged && mixer == null && overlayReady) {
+            val rect = plannedCapsuleRect()
+            Log.d(TAG, "Position settings changed; moving overlay window to $rect")
+            resizeWindow(rect)
+        }
+    }
+    private val settingsListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            main.post {
+                runCatching {
+                    settings = readDisplaySettings()
+                    applySettingsIfChanged()
+                    backdrop.configure()
+                    if(shown)backdrop.start()
+                }
+            }
+        }
+
+    private fun registerSettingsListener() {
+        runCatching {
+            getSharedPreferences("appearance", Context.MODE_PRIVATE)
+                .registerOnSharedPreferenceChangeListener(settingsListener)
+            getSharedPreferences("rootless",Context.MODE_PRIVATE).registerOnSharedPreferenceChangeListener(settingsListener)
+        }
+    }
+
+    private fun unregisterSettingsListener() {
+        runCatching {
+            getSharedPreferences("appearance", Context.MODE_PRIVATE)
+                .unregisterOnSharedPreferenceChangeListener(settingsListener)
+            getSharedPreferences("rootless",Context.MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(settingsListener)
+        }
+    }
+
+private fun show(firstStepDown: Boolean?,observedStream:Int?=null): Boolean {
+        if(audio.isVolumeFixed || (isLocked()&&!settings.lockscreenBar))return false
+        val fraction: Float
+        try {
+            settings = readDisplaySettings()
+            ensureOverlay()
+            applySettingsIfChanged()
+            stream = observedStream ?: chooseStream()
+            maxVolume = audio.getStreamMaxVolume(stream).coerceAtLeast(1)
+            minVolume = runCatching { audio.getStreamMinVolume(stream) }.getOrDefault(0)
+                .coerceIn(0, maxVolume)
+            lastObserved = audio.getStreamVolume(stream)
+            fraction = if (firstStepDown != null) {
+                val moved=adjustChecked(firstStepDown)
+                val level=audio.getStreamVolume(stream)
+                if(!moved && (if(firstStepDown)level>minVolume else level<maxVolume)){resetOverlayState();return false}
+                refreshFromAudio(haptic = true)
+            } else {
+                lastObserved.toFloat() / maxVolume
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Show failed at volume stage; passing key to stock panel", t)
+            resetOverlayState()
+            return false
+        }
+        return try {
+            val cap = capsule ?: return true
+            val root = container ?: return true
+            main.removeCallbacks(hideWindowRunnable)
+            root.visibility = View.VISIBLE
+            cap.visibility = View.VISIBLE
+            cap.resumeFromMixer(fraction)
+            cap.setAudioGlyph(VolumeRoute.icon(audio,stream), VolumeRoute.isCall(stream))
+            cap.onLongPress = { if (mixer == null && !isLocked()) openMixer() }
+            cap.onDoubleTapMute={if(!isLocked() && stream==AudioManager.STREAM_MUSIC)onMuteKey()}
+            cap.onRouteClick={if(!isLocked()){val opened=Build.VERSION.SDK_INT>=34 && runCatching{android.media.MediaRouter2.getInstance(this).showSystemOutputSwitcher()}.getOrDefault(false);if(opened)hide()else openMixer()}}
+            cap.onExpandedByTouch = { cancelDismiss() }
+            cap.onAdjustmentFinished = { dragActive = false; scheduleDismiss() }
+            cap.open(settings.thinFirst)
+            shown = true
+            if(firstStepDown!=null){cap.hardwarePress();cap.setPressCount(1,if(firstStepDown)-1 else 1)}
+            backdrop.start()
+            scheduleDismiss()
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "Show failed at UI stage after volume step; panel rebuilds next press", t)
+            resetOverlayState()
+            runCatching{audio.adjustStreamVolume(stream,AudioManager.ADJUST_SAME,AudioManager.FLAG_SHOW_UI)}
+            true
+        }
+    }
+
+    private fun hide() {
+        backdrop.stop();mixerClosing=false;dragTargetFraction=-1f
+        stopKeyRepeat()
+        dragActive = false
+        dragApplyActive = false
+        main.removeCallbacks(dismissRunnable)
+        main.removeCallbacks(mixerTimeout)
+        main.removeCallbacks(hideWindowRunnable)
+        val m = mixer
+        if (m != null) {
+            mixer = null
+            container?.setOnTouchListener(null)
+            runCatching { container?.removeView(m) }
+            runCatching { m.dispose() }
+            capsule?.visibility = View.VISIBLE
+            resizeWindow(plannedCapsuleRect())
+            capsule?.translationY = 0f
+            capsule?.layoutParams=FrameLayout.LayoutParams(-1,-1)
+        }
+        val cap = capsule
+        if (cap != null && shown) {
+            cap.collapse()
+            main.postDelayed(hideWindowRunnable, HIDE_DELAY_MS)
+        } else {
+            container?.visibility = View.GONE
+        }
+        shown = false
+    }
+
+private fun tearDown() {
+        main.removeCallbacks(dismissRunnable)
+        main.removeCallbacks(mixerTimeout)
+        main.removeCallbacks(hideWindowRunnable)
+        resetOverlayState()
+    }
+
+    private fun resetOverlayState() {
+        backdrop.stop();mixerClosing=false;dragTargetFraction=-1f
+        stopKeyRepeat()
+        dragActive = false
+        dragApplyActive = false
+        main.removeCallbacks(hideWindowRunnable)
+        val m = mixer
+        if (m != null) {
+            mixer = null
+            runCatching { m.dispose() }
+        }
+        val root = container
+        if (root != null) {
+            container = null
+            runCatching { wm.removeView(root) }
+        }
+        capsule = null
+        params = null
+        overlayReady = false
+        shown = false
+    }
+
+    private fun chooseStream(): Int {
+        return if (audio.mode == AudioManager.MODE_IN_CALL ||
+            audio.mode == AudioManager.MODE_IN_COMMUNICATION
+        ) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
+    }
+
+    private fun step(down:Boolean):Boolean{
+        val moved=adjustChecked(down)
+        refreshFromAudio(haptic=true)
+        capsule?.setAudioGlyph(VolumeRoute.icon(audio,stream),VolumeRoute.isCall(stream))
+        capsule?.hardwarePress();capsule?.setPressCount(2,if(down)-1 else 1)
+        if(!moved)capsule?.pulseAtLimit()
+        mixer?.refreshLevels(true)
+        scheduleDismiss()
+        val level=runCatching{audio.getStreamVolume(stream)}.getOrDefault(-1)
+        return moved || (level>=0 && if(down)level<=minVolume else level>=maxVolume)
+    }
+
+private fun useMusicStream() {
+        stream = AudioManager.STREAM_MUSIC
+        maxVolume = audio.getStreamMaxVolume(stream).coerceAtLeast(1)
+        minVolume = runCatching { audio.getStreamMinVolume(stream) }.getOrDefault(0)
+            .coerceIn(0, maxVolume)
+    }
+
+private fun adjustChecked(down: Boolean): Boolean {
+        val before = runCatching { audio.getStreamVolume(stream) }.getOrDefault(-1)
+        runCatching {
+            audio.adjustStreamVolume(
+                stream,
+                if (down) AudioManager.ADJUST_LOWER else AudioManager.ADJUST_RAISE,
+                0
+            )
+        }
+        val after = runCatching { audio.getStreamVolume(stream) }.getOrDefault(before)
+        if (after != before) return true
+        val atLimit = if (down) before <= minVolume else before >= maxVolume
+        if (atLimit || before < 0 || stream == AudioManager.STREAM_MUSIC) return false
+        Log.w(TAG, "Stream $stream inert (mode=${audio.mode}); falling back to STREAM_MUSIC")
+        useMusicStream()
+        val before2 = runCatching { audio.getStreamVolume(stream) }.getOrDefault(-1)
+        runCatching {
+            audio.adjustStreamVolume(
+                stream,
+                if (down) AudioManager.ADJUST_LOWER else AudioManager.ADJUST_RAISE,
+                0
+            )
+        }
+        val after2 = runCatching { audio.getStreamVolume(stream) }.getOrDefault(before2)
+        return after2 != before2
+    }
+
+private fun refreshFromAudio(haptic: Boolean = false): Float {
+        val before = lastObserved
+        val current = runCatching { audio.getStreamVolume(stream) }.getOrDefault(before)
+        lastObserved = current
+        val fraction = current.toFloat() / maxVolume
+        if (haptic && before >= 0 && before != current) capsule?.volumeStepHaptic()
+        if (!dragApplyActive) capsule?.syncActualVolume(fraction)
+        return fraction
+    }
+
+private fun onCapsuleAdjust(value: Float) {
+        dragTargetStream = -1
+        dragTargetFraction = value.coerceIn(0f, 1f)
+        dragActive = true
+        dragReposts = 0
+        if (dragApplyScheduled.compareAndSet(false, true)) {
+            dragApplyHandler.post(dragApplyRunnable)
+        }
+        scheduleDismiss()
+    }
+
+private fun onMixerAdjust(stream: Int, fraction: Float) {
+        dragTargetStream = stream
+        dragTargetFraction = fraction.coerceIn(0f, 1f)
+        dragActive = true
+        dragReposts = 0
+        if (dragApplyScheduled.compareAndSet(false, true)) {
+            dragApplyHandler.post(dragApplyRunnable)
+        }
+        scheduleDismiss()
+    }
+
+private fun onMixerAdjustFinished() {
+        dragActive = false
+    }
+
+private fun runDragApply() {
+        dragApplyActive = true
+        val runIsMixer = dragTargetStream >= 0
+        var runStream = if (runIsMixer) dragTargetStream else stream
+        var runMax = if (runIsMixer) runCatching { audio.getStreamMaxVolume(runStream) }.getOrDefault(1).coerceAtLeast(1) else maxVolume
+        var runMin = if (runIsMixer) runCatching { audio.getStreamMinVolume(runStream) }.getOrDefault(0).coerceIn(0, runMax) else minVolume
+        fun targetFor(f: Float) =
+            (f.coerceIn(0f, 1f) * runMax).roundToInt().coerceIn(runMin, runMax)
+        var current = runCatching { audio.getStreamVolume(runStream) }.getOrDefault(-1)
+        if (current < 0) {
+            main.post { dragApplyActive = false; refreshFromAudio() }
+            dragApplyScheduled.set(false)
+            return
+        }
+        var fellBack = false
+        var endedInert = false
+        var steps = 0
+        var target = targetFor(dragTargetFraction)
+        while (steps < 64) {
+            if(dragTargetFraction<0f)break
+            if (dragTargetStream >= 0 && dragTargetStream != runStream) break
+            if (dragTargetStream < 0 && runIsMixer) break
+            target = targetFor(dragTargetFraction)
+            if (current == target) break
+            steps++
+            val down = target < current
+            val before = current
+            runCatching {
+                audio.adjustStreamVolume(
+                    runStream,
+                    if (down) AudioManager.ADJUST_LOWER else AudioManager.ADJUST_RAISE,
+                    0
+                )
+            }
+            current = runCatching { audio.getStreamVolume(runStream) }.getOrDefault(before)
+            if (current == before) {
+                if (!runIsMixer && !fellBack && runStream != AudioManager.STREAM_MUSIC) {
+                    Log.w(TAG, "Capsule step inert on stream $runStream (mode=${audio.mode}); falling back to STREAM_MUSIC")
+                    fellBack = true
+                    runStream = AudioManager.STREAM_MUSIC
+                    runMax = audio.getStreamMaxVolume(runStream).coerceAtLeast(1)
+                    runMin = runCatching { audio.getStreamMinVolume(runStream) }.getOrDefault(0)
+                        .coerceIn(0, runMax)
+                    current = runCatching { audio.getStreamVolume(runStream) }.getOrDefault(-1)
+                    if (current < 0) break
+                } else {
+                    endedInert = true
+                    break
+                }
+            }
+        }
+        val reached = current == targetFor(dragTargetFraction)
+        if (!reached) {
+            Log.w(TAG, "Capsule drag ended at $current, target was ${targetFor(dragTargetFraction)} (stream=$runStream mode=${audio.mode})")
+        }
+        val moved = steps > 0
+        val endedOnMusic = runStream == AudioManager.STREAM_MUSIC
+        main.post {
+            dragApplyActive = false
+            if(!shown || dragTargetFraction<0f)return@post
+            if (endedOnMusic && stream != AudioManager.STREAM_MUSIC) useMusicStream()
+            refreshFromAudio(haptic = moved && !runIsMixer)
+            if (runIsMixer) mixer?.refreshLevels(force = true)
+            if (runIsMixer && endedInert) mixer?.notifyWorkerInert(runStream)
+            scheduleDismiss()
+        }
+        dragApplyScheduled.set(false)
+        if (!reached && dragActive && !endedInert && dragReposts < MAX_DRAG_REPOSTS) {
+            dragReposts++
+            if (dragApplyScheduled.compareAndSet(false, true)) {
+                dragApplyHandler.post(dragApplyRunnable)
+            }
+        } else {
+            dragReposts = 0
+        }
+    }
+
+    private fun openMixer() {
+        if (mixer != null || capsule == null || mixerClosing) return
+        if (isLocked()) return // Expanded mixer stays off while locked.
+        val cap = capsule ?: return
+        val view = GlassMixerView(
+            this, audio,
+            if (settings.horizontalBar) settings.landscapePositionX > .5f else settings.right,
+            settings.cyan, { touchMixerTimeout() }, { closeMixer() },
+            settings.motion, if(VolumeRoute.mixerPrimary(stream))stream else AudioManager.STREAM_MUSIC, settings
+        )
+        view.setAppSettings(settings)
+        view.setAudioGlyph(VolumeRoute.icon(audio,stream))
+        val mixerRect = plannedMixerRect()
+        val capRect=plannedCapsuleRect()
+        val origin=cap.currentShape()
+        origin.offset((capRect.left-mixerRect.left).toFloat(),(capRect.top-mixerRect.top).toFloat())
+        view.setOrigin(origin,cap.displayedLevel())
+        cap.layoutParams=FrameLayout.LayoutParams(capRect.width(),capRect.height()).apply{leftMargin=capRect.left;topMargin=capRect.top}
+        view.onOpenSoundSettings = { openSoundSettings() }
+        view.onMixerAdjust = { s, f -> onMixerAdjust(s, f) }
+        view.onMixerAdjustFinished = { onMixerAdjustFinished() }
+        view.onRenderFailure = { hide() }
+        mixer = view
+        cap.cancelGesture()
+        container?.addView(view, FrameLayout.LayoutParams(
+            mixerRect.width(), mixerRect.height()
+        ).apply {
+            leftMargin = mixerRect.left
+            topMargin = mixerRect.top
+        })
+        container?.setOnTouchListener { _, event ->
+            if (mixer != null && event.actionMasked == MotionEvent.ACTION_DOWN) {
+                closeMixer()
+                true
+            } else false
+        }
+        val size = screenSize()
+        resizeWindow(android.graphics.Rect(0, 0, size.x, size.y))
+        touchMixerTimeout()
+        view.open()
+        view.postOnAnimation { if (mixer===view && !mixerClosing) cap.visibility = View.INVISIBLE }
+    }
+    private fun currentFraction(): Float = runCatching {
+        audio.getStreamVolume(stream).toFloat() / maxVolume.coerceAtLeast(1)
+    }.getOrDefault(
+        if (lastObserved >= 0) lastObserved.toFloat() / maxVolume.coerceAtLeast(1)
+        else capsule?.displayedLevel() ?: 0f
+    ).coerceIn(0f, 1f)
+
+    private fun closeMixer() {
+        val view=mixer ?: return
+        if(mixerClosing)return
+        mixerClosing=true
+        dragActive=false;dragTargetFraction=-1f;dragTargetStream=-1
+        container?.setOnTouchListener(null)
+        main.removeCallbacks(mixerTimeout)
+        val cap=capsule
+        val rect=plannedCapsuleRect()
+        val mRect=plannedMixerRect()
+        val fraction=currentFraction()
+        if(cap!=null){
+            val origin=cap.restingShape(fraction,rect.width(),rect.height())
+            origin.offset((rect.left-mRect.left).toFloat(),(rect.top-mRect.top).toFloat())
+            view.setOrigin(origin,fraction)
+        }
+        view.closeAnimated{
+            if(mixer!==view)return@closeAnimated
+            mixer=null;mixerClosing=false
+            container?.removeView(view);runCatching{view.dispose()}
+            cap?.let{
+                it.layoutParams=FrameLayout.LayoutParams(-1,-1)
+                it.translationY=0f
+                it.visibility=View.VISIBLE
+                it.resumeFromMixer(currentFraction())
+                it.setAudioGlyph(VolumeRoute.icon(audio,stream),VolumeRoute.isCall(stream))
+                if(it.compactBeforeTouch)it.shrinkToEdge()
+                it.compactBeforeTouch=false
+            }
+            resizeWindow(rect)
+            scheduleDismiss()
+        }
+    }
+
+    private fun openSoundSettings() {
+        val intent = android.content.Intent(
+            android.provider.Settings.ACTION_SOUND_SETTINGS
+        ).apply { addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK) }
+        hide()
+        runCatching { startActivity(intent) }
+    }
+
+    private fun scheduleDismiss() {
+        main.removeCallbacks(dismissRunnable)
+        if (mixer != null) return // Mixer has its own inactivity timeout.
+        val delay = when (settings.hudDuration) {
+            1 -> 3000L
+            2 -> 5000L
+            else -> if (capsule?.isCompact() == true) 1500L else 1800L
+        }
+        main.postDelayed(dismissRunnable, delay)
+    }
+
+    private fun cancelDismiss() {
+        main.removeCallbacks(dismissRunnable)
+    }
+
+    private fun touchMixerTimeout() {
+        main.removeCallbacks(mixerTimeout)
+        val duration = when (settings.hudDuration) {
+            1 -> 12000L
+            2 -> 20000L
+            else -> 8000L
+        }
+        main.postDelayed(mixerTimeout, duration)
+    }
+
+    private fun screenSize(): Point {
+        val p = Point()
+        wm.defaultDisplay.getRealSize(p)
+        return p
+    }
+
+    private fun dp(v: Float): Int =
+        (v * resources.displayMetrics.density + .5f).toInt()
+
+    private fun plannedCapsuleRect(): android.graphics.Rect {
+        val size = screenSize()
+        val w = size.x
+        val h = size.y
+        val landscape = w > h
+        if(settings.exactLandscapeMode&&!isLocked())return LandscapeGlassGeometry.slot(android.graphics.Rect(0,0,w,h),resources.displayMetrics.density,settings.landscapePositionX,settings.landscapeY,settings.landscapeShowRouteButton,settings.landscapeShowLabel)
+        return if (settings.horizontalBar) {
+            val sw = dp(if (settings.exactIosBar) ExactIosGeometry.SLOT_LONG else if (settings.portraitLandscape) 230f else 204f).coerceAtMost(w)
+            val sh = dp(if (settings.exactIosBar) ExactIosGeometry.SLOT_SHORT else if (settings.portraitLandscape) 100f else 80f).coerceAtMost(h)
+            val left = ((w - sw) * settings.landscapePositionX).toInt().coerceIn(0, (w - sw).coerceAtLeast(0))
+            val top = ((h - sh) * settings.landscapeY).toInt().coerceIn(0, (h - sh).coerceAtLeast(0))
+            android.graphics.Rect(left, top, left + sw, top + sh)
+        } else {
+            val sw = dp(if (settings.exactIosBar) ExactIosGeometry.SLOT_SHORT else 100f).coerceAtMost(w)
+            val sh = dp(if (settings.exactIosBar) ExactIosGeometry.SLOT_LONG else 230f).coerceAtMost(h)
+            val minY = dp(36f).coerceAtMost((h - sh).coerceAtLeast(0))
+            val maxY = (h - sh - dp(24f)).coerceAtLeast(minY)
+            val top = (minY + (maxY - minY) * settings.height).toInt()
+            val left = if (settings.right) w - sw else 0
+            android.graphics.Rect(left, top, left + sw, top + sh)
+        }
+    }
+
+    private fun plannedMixerRect(): android.graphics.Rect {
+        val size = screenSize()
+        val w = size.x
+        val h = size.y
+        val slot = plannedCapsuleRect()
+        return if (settings.horizontalBar) {
+            val mw = dp(300f).coerceAtMost(w)
+            val mh = dp(430f).coerceAtMost(h)
+            val left = (slot.centerX() - mw / 2).coerceIn(0, (w - mw).coerceAtLeast(0))
+            val top = (slot.centerY() - mh / 2).coerceIn(0, (h - mh).coerceAtLeast(0))
+            android.graphics.Rect(left, top, left + mw, top + mh)
+        } else {
+            val landscape = w > h
+            val mw = if (landscape) dp(340f).coerceAtMost(w)
+                else (w * .76f).toInt().coerceAtLeast(dp(245f)).coerceAtMost(w)
+            val mh = if (landscape) (h - dp(12f)).coerceIn(
+                slot.height().coerceAtMost(h), dp(350f).coerceAtMost(h)
+            ) else (h * .38f).toInt().coerceIn(dp(280f).coerceAtMost(h), dp(350f).coerceAtMost(h))
+            val left = if (settings.right) w - mw else 0
+            val top = (slot.top - dp(24f)).coerceIn(
+                maxOf(0, slot.top + slot.height() - mh),
+                minOf(slot.top, (h - mh).coerceAtLeast(0))
+            )
+            android.graphics.Rect(left, top, left + mw, top + mh)
+        }
+    }
+
+    private fun resizeWindow(rect: android.graphics.Rect) {
+        val lp = params ?: return
+        lp.width = rect.width()
+        lp.height = rect.height()
+        lp.x = rect.left
+        lp.y = rect.top
+        val root = container ?: return
+        runCatching { wm.updateViewLayout(root, lp) }.onFailure {
+            Log.w(TAG, "updateViewLayout failed, resetting overlay", it)
+            resetOverlayState()
+        }
+    }
+
+    private fun isLocked(): Boolean {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+        return km.isKeyguardLocked
+    }
+}

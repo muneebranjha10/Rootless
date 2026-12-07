@@ -1,0 +1,229 @@
+package com.s23hype.iosvolume
+import android.content.Context
+import android.app.LocaleManager
+import android.os.LocaleList
+internal object UiText {
+    private val words=mapOf(
+        "Default material" to ("Материал по умолчанию" to "المادة الافتراضية"),
+        "Blur" to ("Размытие" to "تمويه"),
+        "Exact iOS Bar" to ("Точная панель iOS" to "شريط iOS الدقيق"),
+        "Reference profile replaces capsule size, motion, fill and optics while enabled. Saved custom settings are kept. Turn off to restore them." to ("Профиль меняет размер, движение, заполнение и оптику капсулы. Ваши настройки сохраняются и восстанавливаются при отключении." to "يغيّر الملف المرجعي الحجم والحركة والتعبئة والبصريات. تبقى إعداداتك محفوظة وتعود عند إيقافه."),
+        "Animation studio" to ("Студия анимации" to "استوديو الحركة"),
+        "Advanced spring and motion controls" to ("Настройки пружин и движения" to "إعدادات الحركة المتقدمة"),
+        "Preview uses the real capsule renderer. No device volume is changed." to ("Предпросмотр использует настоящую капсулу. Громкость устройства не меняется." to "تستخدم المعاينة عارض الكبسولة الحقيقي دون تغيير صوت الجهاز."),
+        "Switch preview orientation" to ("Сменить ориентацию" to "تبديل اتجاه المعاينة"),
+        "Open panel" to ("Открыть панель" to "فتح اللوحة"),
+        "Close panel" to ("Закрыть панель" to "إغلاق اللوحة"),
+        "Volume up" to ("Громче" to "رفع الصوت"),
+        "Volume down" to ("Тише" to "خفض الصوت"),
+        "Expand panel" to ("Раскрыть панель" to "توسيع اللوحة"),
+        "Shrink panel" to ("Сжать панель" to "تصغير اللوحة"),
+        "Advanced motion" to ("Расширенная анимация" to "حركة متقدمة"),
+        "Custom animation controls" to ("Настройка анимации" to "تخصيص الحركة"),
+        "100% preserves original motion. Lower speed is slower; lower damping is bouncier." to ("100% сохраняет исходную анимацию. Меньше скорость — медленнее, меньше затухание — больше отскок." to "100% يحافظ على الحركة الأصلية. سرعة أقل تعني حركة أبطأ وتخميد أقل يعني ارتداداً أكبر."),
+        "Motion presets" to ("Пресеты анимации" to "أنماط الحركة"),
+        "Smooth motion" to ("Плавная анимация" to "حركة سلسة"),
+        "Snappy motion" to ("Быстрая анимация" to "حركة سريعة"),
+        "Bouncy motion" to ("Упругая анимация" to "حركة مرنة"),
+        "Reset motion controls" to ("Сброс анимации" to "إعادة ضبط الحركة"),
+        "Opening speed" to ("Скорость открытия" to "سرعة الفتح"),
+        "Closing speed" to ("Скорость закрытия" to "سرعة الإغلاق"),
+        "Expansion speed" to ("Скорость раскрытия" to "سرعة التوسيع"),
+        "Shrinking speed" to ("Скорость сжатия" to "سرعة التصغير"),
+        "Volume fill speed" to ("Скорость заполнения" to "سرعة تعبئة الصوت"),
+        "Spring damping" to ("Затухание пружины" to "تخميد النابض"),
+        "Stretch return speed" to ("Скорость возврата" to "سرعة عودة التمدد"),
+        "Stretch strength" to ("Сила растяжения" to "قوة التمدد"),
+        "Liquid wave intensity" to ("Сила волны" to "شدة الموجة"),
+        "Button press strength" to ("Сила нажатия" to "قوة ضغط الزر"),
+        "Portrait volume style" to ("Стиль громкости в портретном режиме" to "نمط الصوت في الوضع العمودي"),
+        "Portrait" to ("Портрет" to "عمودي"),
+        "Landscape" to ("Альбом" to "أفقي"),
+        "Portrait and landscape styles and positions are independent. Select either preview to adjust its position." to ("Стили и положения для портретного и альбомного режимов независимы. Выберите предварительный просмотр для настройки положения." to "الأنماط والمواضع مستقلة للوضعين العمودي والأفقي. اختر المعاينة لضبط الموضع."),
+        "Compact panel dimensions" to ("Компактный размер панели" to "حجم لوحة أصغر"),
+        "Full-surface refraction" to ("Преломление по всей поверхности" to "انكسار على كامل السطح"),
+        "Fluid iOS springs" to ("Плавная анимация iOS" to "حركات iOS سلسة"),
+        "Hold thin bar to expand" to ("Удержание тонкой шкалы для раскрытия" to "اضغط مطولاً لتوسيع الشريط"),
+        "Volume label on expansion" to ("Надпись при раскрытии" to "عنوان الصوت عند التوسيع"),
+        "Hardware button depth effect" to ("Эффект нажатия кнопок" to "تأثير عمق ضغط الأزرار"),
+        "Subtle dark border" to ("Тонкая тёмная рамка" to "حد داكن خفيف"),
+        "Optional iOS refinements" to ("Дополнительные улучшения iOS" to "تحسينات iOS اختيارية"),
+        "Enable all refinements" to ("Включить все улучшения" to "تفعيل جميع التحسينات"),
+        "Disable all refinements" to ("Отключить все улучшения" to "تعطيل جميع التحسينات"),
+        "Volume" to ("Громкость" to "الصوت"),
+        "Classic horizontal" to ("Классический горизонтальный" to "أفقي كلاسيكي"),
+        "Classic horizontal rotates the portrait capsule motion. Horizontal styles apply only in landscape." to ("Классический горизонтальный стиль поворачивает анимацию вертикальной капсулы. Горизонтальные стили действуют только в альбомном режиме." to "يدير النمط الأفقي الكلاسيكي حركة الكبسولة العمودية. تعمل الأنماط الأفقية في الوضع العرضي فقط."),
+        "One-tap presets" to ("Готовые стили" to "أنماط جاهزة"),
+        "Crystal" to ("Кристалл" to "كريستال"),
+        "Aurora glass" to ("Сияющее стекло" to "زجاج الشفق"),
+        "Minimal glass" to ("Минимализм" to "زجاج بسيط"),
+        "Always full capsule" to ("Всегда полная капсула" to "كبسولة كاملة دائماً"),
+        "Volume percentage" to ("Процент громкости" to "نسبة الصوت"),
+        "Volume step haptics" to ("Вибрация при изменении громкости" to "اهتزاز عند تغيير الصوت"),
+        "Battery-friendly glass" to ("Энергосберегающее стекло" to "زجاج موفر للطاقة"),
+        "Reduces backdrop sampling, not display refresh." to ("Снижает частоту захвата фона, а не экрана." to "يقلل تحديث خلفية الزجاج دون تغيير تحديث الشاشة."),
+        "Panel visibility time" to ("Время показа панели" to "مدة ظهور اللوحة"),
+        "Default" to ("По умолчанию" to "افتراضي"),
+        "3 seconds" to ("3 секунды" to "3 ثوانٍ"),
+        "5 seconds" to ("5 секунд" to "5 ثوانٍ"),
+        "Overview" to ("Обзор" to "نظرة عامة"),
+        "Appearance" to ("Внешний вид" to "المظهر"),
+        "Colors & lighting" to ("Цвета и подсветка" to "الألوان والإضاءة"),
+        "Layout & motion" to ("Расположение и анимация" to "الموضع والحركة"),
+        "Volume controls" to ("Управление громкостью" to "التحكم بالصوت"),
+        "About" to ("О приложении" to "حول التطبيق"),
+        "Language" to ("Язык" to "اللغة"),
+        "Choose language" to ("Выберите язык" to "اختر اللغة"),
+        "Make it yours" to ("Настройте под себя" to "خصصه كما تريد"),
+        "Glass, blur and refraction" to ("Стекло, размытие и преломление" to "الزجاج والتمويه والانكسار"),
+        "Fill, icons and edge glow" to ("Заливка, значки и подсветка" to "التعبئة والأيقونات والتوهج"),
+        "Position, preview and animation" to ("Положение, предпросмотр и анимация" to "الموضع والمعاينة والحركة"),
+        "Mixer, calls and individual apps" to ("Микшер, звонки и приложения" to "المزج والمكالمات والتطبيقات"),
+        "Beta information and support" to ("Информация о бета-версии и поддержка" to "معلومات النسخة التجريبية والدعم"),
+        "App theme" to ("Тема приложения" to "سمة التطبيق"),
+        "Frosted Glass" to ("Матовое стекло" to "زجاج مصنفر"),
+        "Frosted" to ("Матовое" to "مصنفر"),
+        "Live Blur" to ("Живое размытие" to "تمويه مباشر"),
+        "Liquid Glass" to ("Жидкое стекло" to "زجاج سائل"),
+        "Volume appearance" to ("Вид регулятора" to "مظهر شريط الصوت"),
+        "Standalone volume bar" to ("Одиночный регулятор" to "شريط الصوت المفرد"),
+        "System & Apps mixer (all sliders)" to ("Микшер системы и приложений" to "مازج النظام والتطبيقات"),
+        "Match volume bar material" to ("Как у регулятора громкости" to "مطابقة مادة شريط الصوت"),
+        "Liquid Glass intensity" to ("Интенсивность жидкого стекла" to "شدة الزجاج السائل"),
+        "Soft" to ("Мягкое" to "ناعم"),
+        "Heavy" to ("Сильное" to "قوي"),
+        "Glass & blur customization" to ("Настройка стекла и размытия" to "تخصيص الزجاج والتمويه"),
+        "Play glass animation" to ("Показать анимацию стекла" to "تشغيل حركة الزجاج"),
+        "Refraction" to ("Преломление" to "الانكسار"),
+        "Liquid Glass refraction" to ("Преломление стекла" to "انكسار الزجاج السائل"),
+        "Blur behind Liquid Glass" to ("Размытие за стеклом" to "تمويه خلف الزجاج السائل"),
+        "Blur radius" to ("Радиус размытия" to "نصف قطر التمويه"),
+        "Volume blur radius" to ("Радиус размытия регулятора" to "نصف قطر تمويه الصوت"),
+        "Reflection" to ("Отражение" to "الانعكاس"),
+        "Rim brightness" to ("Яркость края" to "سطوع الحواف"),
+        "Shadow depth" to ("Глубина тени" to "عمق الظل"),
+        "Tint strength" to ("Интенсивность оттенка" to "شدة الصبغة"),
+        "Reset glass & blur" to ("Сбросить стекло и размытие" to "إعادة ضبط الزجاج والتمويه"),
+        "Colors" to ("Цвета" to "الألوان"),
+        "Bar fill" to ("Заливка шкалы" to "تعبئة الشريط"),
+        "Icons" to ("Значки" to "الأيقونات"),
+        "Icon color" to ("Цвет значков" to "لون الأيقونات"),
+        "Glass tint" to ("Оттенок стекла" to "صبغة الزجاج"),
+        "Liquid Glass tint" to ("Оттенок жидкого стекла" to "صبغة الزجاج السائل"),
+        "Glow color" to ("Цвет свечения" to "لون التوهج"),
+        "Edge glow color" to ("Цвет подсветки края" to "لون توهج الحواف"),
+        "Reset colors" to ("Сбросить цвета" to "إعادة ضبط الألوان"),
+        "Glass compatibility mode" to ("Режим совместимости стекла" to "وضع توافق الزجاج"),
+        "Edge glow" to ("Подсветка края" to "توهج الحواف"),
+        "Off" to ("Выкл." to "إيقاف"),
+        "Ice" to ("Лёд" to "جليد"),
+        "Aurora" to ("Сияние" to "شفق"),
+        "Glow intensity" to ("Интенсивность свечения" to "شدة التوهج"),
+        "Volume preview" to ("Предпросмотр громкости" to "معاينة الصوت"),
+        "Play animation" to ("Воспроизвести анимацию" to "تشغيل الحركة"),
+        "Left" to ("Слева" to "يسار"),
+        "Center" to ("По центру" to "وسط"),
+        "Right" to ("Справа" to "يمين"),
+        "Horizontal position" to ("Горизонтальное положение" to "الموضع الأفقي"),
+        "Landscape horizontal position" to ("Положение в альбомном режиме" to "الموضع الأفقي في الوضع العرضي"),
+        "Vertical position" to ("Вертикальное положение" to "الموضع العمودي"),
+        "Volume behavior" to ("Поведение регулятора" to "سلوك شريط الصوت"),
+        "Landscape volume style" to ("Стиль в альбомном режиме" to "نمط الصوت في الوضع العرضي"),
+        "Default capsule" to ("Обычная капсула" to "الكبسولة الافتراضية"),
+        "Stacked glass" to ("Стеклянный ряд" to "زجاج متراص"),
+        "Thin first" to ("Сначала тонкий" to "رفيع أولاً"),
+        "Full first" to ("Сначала полный" to "كامل أولاً"),
+        "Cyan icons (all volume controls)" to ("Бирюзовые значки (все регуляторы)" to "أيقونات سماوية (كل عناصر الصوت)"),
+        "Media volume during calls" to ("Громкость медиа при звонке" to "صوت الوسائط أثناء المكالمات"),
+        "Animation style" to ("Стиль анимации" to "نمط الحركة"),
+        "Classic" to ("Классика" to "كلاسيكي"),
+        "Wave" to ("Волна" to "موجة"),
+        "Particles" to ("Частицы" to "جسيمات"),
+        "Mixer controls" to ("Настройки микшера" to "عناصر التحكم بالمزج"),
+        "Custom bar on lock screen" to ("Регулятор на экране блокировки" to "شريط مخصص على شاشة القفل"),
+        "System / Apps tabs" to ("Вкладки «Система / Приложения»" to "تبويبات النظام والتطبيقات"),
+        "Horizontal System volume" to ("Горизонтальная системная шкала" to "شريط صوت النظام الأفقي"),
+        "Sound / Vibrate / Silent" to ("Звук / Вибрация / Без звука" to "صوت / اهتزاز / صامت"),
+        "Individual app volume" to ("Громкость отдельных приложений" to "صوت كل تطبيق"),
+        "Enable app volume" to ("Включить громкость приложений" to "تمكين صوت التطبيقات"),
+        "Choose apps" to ("Выбрать приложения" to "اختر التطبيقات"),
+        "Public Beta information" to ("Информация о бета-версии" to "معلومات النسخة التجريبية"),
+        "Privacy information" to ("Конфиденциальность" to "الخصوصية"),
+        "Open source licenses" to ("Лицензии открытого ПО" to "تراخيص المصدر المفتوح"),
+        "Made by s23_hype" to ("Автор: s23_hype" to "من تطوير s23_hype"),
+        "Public Beta" to ("Публичная бета" to "نسخة تجريبية عامة"),
+        "EARLY ACCESS" to ("РАННИЙ ДОСТУП" to "وصول مبكر"),
+        "I understand this is a public beta." to ("Я понимаю, что это публичная бета-версия." to "أفهم أن هذه نسخة تجريبية عامة."),
+        "Confirm & continue" to ("Подтвердить и продолжить" to "تأكيد ومتابعة"),
+        "Exit" to ("Выход" to "خروج"),
+        "Privacy & data" to ("Конфиденциальность и данные" to "الخصوصية والبيانات"),
+        "Your device. Your controls." to ("Ваше устройство. Ваши настройки." to "جهازك، تحكمك."),
+        "I understand and agree" to ("Я понимаю и согласен" to "أفهم وأوافق"),
+        "Decline and exit" to ("Отказаться и выйти" to "رفض وخروج"),
+        "Join s23_hype" to ("Присоединяйтесь к s23_hype" to "انضم إلى s23_hype"),
+        "Module updates, new releases and community support." to ("Обновления, новые версии и поддержка сообщества." to "تحديثات الوحدة والإصدارات الجديدة ودعم المجتمع."),
+        "Open Telegram channel" to ("Открыть канал Telegram" to "فتح قناة تيليجرام"),
+        "Not now · continue" to ("Не сейчас · продолжить" to "ليس الآن · متابعة"),
+        "Close" to ("Закрыть" to "إغلاق"),
+        "Cancel" to ("Отмена" to "إلغاء"),
+        "Apply" to ("Применить" to "تطبيق"),
+        "Save" to ("Сохранить" to "حفظ"),
+        "Reset" to ("Сбросить" to "إعادة ضبط"),
+        "Choose any color" to ("Выберите любой цвет" to "اختر أي لون"),
+        "Hue" to ("Оттенок" to "درجة اللون"),
+        "Saturation" to ("Насыщенность" to "التشبع"),
+        "Brightness" to ("Яркость" to "السطوع"),
+        "System accent" to ("Системный акцент" to "لون النظام"),
+        "Enter six hex digits" to ("Введите шесть шестнадцатеричных цифр" to "أدخل ست خانات سداسية عشرية"),
+        "Auto" to ("Авто" to "تلقائي"),
+        "Cyan" to ("Бирюзовый" to "سماوي"),
+        "Back to menu" to ("Назад в меню" to "العودة إلى القائمة"),
+        "Blur radius applies to Live Blur, Frosted and optional Liquid Glass blur. Higher blur can affect performance. Refraction follows your Soft / Heavy preset." to ("Радиус применяется к живому и матовому размытию и размытому стеклу. Сильное размытие может снизить производительность. Преломление зависит от выбранной интенсивности." to "يطبق نصف القطر على التمويه المباشر والمصنفر والزجاج السائل الاختياري. قد يؤثر التمويه القوي في الأداء. يعتمد الانكسار على إعداد الشدة."),
+        "Use a simpler blurred glass renderer if optical effects are broken on your device." to ("Используйте упрощённое размытие, если оптические эффекты работают неправильно." to "استخدم عرضاً أبسط للزجاج المموه إذا لم تعمل التأثيرات البصرية."),
+        "Sound Assistant-inspired lighting follows the spring, volume level and shrinking edge rail. Works with all materials." to ("Подсветка в стиле Sound Assistant следует за анимацией и уровнем громкости. Работает со всеми материалами." to "إضاءة مستوحاة من Sound Assistant تتبع الحركة ومستوى الصوت وتقلص الشريط. تعمل مع جميع المواد."),
+        "Stacked glass is landscape only. Both styles support the thin edge rail. Swipe right to raise volume in stacked glass." to ("Стеклянный ряд доступен только в альбомном режиме. Оба стиля поддерживают тонкую шкалу. Смахните вправо для увеличения громкости." to "الزجاج المتراص للوضع العرضي فقط. يدعم النمطان الشريط الرفيع. اسحب يميناً لرفع الصوت."),
+        "Adds a separate Media slider to the expanded mixer when call volume is active." to ("Добавляет отдельную шкалу медиа в микшер во время звонка." to "يضيف شريط وسائط منفصلاً إلى المازج أثناء المكالمة."),
+        "Uses the existing Samsung volume window. Live screen sampling and the expanded mixer stay off while locked." to ("Используется окно громкости Samsung. Захват экрана и расширенный микшер отключены при блокировке." to "يستخدم نافذة الصوت الأصلية من سامسونج. لا يتم التقاط الشاشة أو عرض المازج الموسع أثناء القفل."),
+        "System volume stays horizontal below the capsules. Hidden controls reduce the panel size." to ("Системная шкала расположена горизонтально под капсулами. Скрытие элементов уменьшает панель." to "يبقى صوت النظام أفقياً أسفل الكبسولات. إخفاء العناصر يقلل حجم اللوحة."),
+        "This is an experimental SystemUI module. Some animations, glass effects and volume controls may behave differently across Samsung devices and One UI versions.\n\nEnable only System UI in LSPosed and restart once. If the module causes instability, disable it and restart your device.\n\nReport issues with your device model, One UI version and a screen recording (avoid sharing private content)." to ("Это экспериментальный модуль SystemUI. Анимации, стекло и регуляторы могут работать по-разному на устройствах Samsung и версиях One UI.\n\nВ LSPosed включите только System UI и перезагрузите устройство. При нестабильной работе отключите модуль и перезагрузитесь.\n\nСообщайте об ошибках с указанием модели, версии One UI и записью экрана без личных данных." to "هذه وحدة تجريبية لواجهة النظام. قد تختلف الحركات وتأثيرات الزجاج والتحكم بالصوت حسب جهاز سامسونج وإصدار One UI.\n\nفعّل System UI فقط في LSPosed ثم أعد تشغيل الجهاز. إذا حدث عدم استقرار، عطّل الوحدة وأعد التشغيل.\n\nأبلغ عن الأخطاء مع طراز الجهاز وإصدار One UI وتسجيل شاشة دون معلومات خاصة."),
+        "• Appearance settings and selected app identifiers are stored on your device.\n\n• SystemUI samples the visible screen in memory for live blur and glass. The module does not save or upload captured frames.\n\n• Audio stream, output device and app playback information are used for volume controls. The module does not record microphone audio.\n\n• No analytics, account or remote data submission is added. Telegram is optional and opens externally. This acknowledgement controls the settings app, not LSPosed activation." to ("• Настройки внешнего вида и выбранные идентификаторы приложений хранятся на устройстве.\n\n• SystemUI использует изображение экрана в памяти для размытия и стекла. Кадры не сохраняются и не отправляются.\n\n• Для громкости используются аудиопоток, устройство вывода и сведения о воспроизведении. Микрофон не записывается.\n\n• Нет аналитики, аккаунта и отправки данных. Telegram необязателен. Согласие относится к приложению настроек, а не к активации LSPosed." to "• تُحفظ إعدادات المظهر ومعرّفات التطبيقات المحددة على جهازك.\n\n• تستخدم واجهة النظام صورة الشاشة في الذاكرة للتمويه والزجاج. لا تُحفظ الإطارات ولا تُرسل.\n\n• تُستخدم معلومات مسار الصوت وجهاز الإخراج وتشغيل التطبيقات للتحكم بالصوت. لا يتم تسجيل الميكروفون.\n\n• لا توجد تحليلات أو حسابات أو إرسال بيانات عن بُعد. تيليجرام اختياري. يخص هذا الإقرار تطبيق الإعدادات وليس تفعيل LSPosed.")
+    )
+    fun tr(c:Context,text:String):String{
+        val locale=c.resources.configuration.locales[0] ?: java.util.Locale.ENGLISH
+        val pair=words[text]
+        if(locale.language=="ru" && pair!=null)return pair.first
+        if(locale.language=="ar" && pair!=null)return pair.second
+        return ExtraUiText.lookup(locale,text) ?: text
+    }
+    fun choose(c:android.app.Activity){
+        val manager=c.getSystemService(LocaleManager::class.java) ?: return
+        val choices=listOf("" to "System default")+ExtraUiText.languages
+        val tags=choices.map{it.first}
+        val labels=choices.map{it.second}
+        val current=manager.applicationLocales[0]
+        val panel=android.widget.LinearLayout(c).apply{orientation=android.widget.LinearLayout.VERTICAL;setPadding(24,12,24,8)}
+        val search=android.widget.EditText(c).apply{hint="Search languages";isSingleLine=true;inputType=android.text.InputType.TYPE_CLASS_TEXT}
+        val list=android.widget.ListView(c)
+        panel.addView(search,android.widget.LinearLayout.LayoutParams(-1,-2))
+        panel.addView(list,android.widget.LinearLayout.LayoutParams(-1,(c.resources.displayMetrics.density*330).toInt()))
+        var filtered=choices.indices.toList()
+        fun refresh(query:String){
+            filtered=choices.indices.filter{i->
+                val tag=tags[i];val locale=java.util.Locale.forLanguageTag(tag)
+                labels[i].contains(query,true)||tag.contains(query,true)||locale.getDisplayLanguage(java.util.Locale.ENGLISH).contains(query,true)
+            }
+            list.adapter=android.widget.ArrayAdapter(c,android.R.layout.simple_list_item_1,filtered.map{i->
+                val selected=if(current==null)tags[i].isEmpty()else tags[i]==current.toLanguageTag() || tags[i]==current.language
+                (if(selected)"✓  " else "")+labels[i]
+            })
+        }
+        val dialog=android.app.AlertDialog.Builder(c,R.style.GlassMotionAlertDialog).setTitle(tr(c,"Choose language")).setView(panel).setNegativeButton(tr(c,"Cancel"),null).create()
+        list.setOnItemClickListener{_,_,position,_->val tag=tags[filtered[position]];dialog.dismiss();manager.applicationLocales=LocaleList.forLanguageTags(tag)}
+        search.addTextChangedListener(object:android.text.TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){refresh(s?.toString()?.trim().orEmpty())}
+            override fun afterTextChanged(s:android.text.Editable?){}
+        })
+        refresh("");dialog.show()
+    }
+}

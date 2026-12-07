@@ -1,0 +1,3 @@
+<resources>
+    <string name="a11y_service_description">Displays the custom volume panel and optionally handles volume keys. Optional live glass samples the foreground app window only while the panel is visible; no captured images or node text are saved or uploaded.</string>
+</resources>
