@@ -17,3 +17,6 @@ assert accessibility.attrib[ns+"canTakeScreenshot"] == "true"
 for name in ["VolumeHudService", "CapsuleView", "GlassMixerView", "RootlessBackdrop", "MainActivity", "LandscapeGlassRenderer", "LandscapeFullGlass", "GlassBoardPillOptics"]:
     assert list(root.rglob(name+".kt")), name
 print("Rootless source structure and permissions checks passed.")
+
+# Guard source-level visual parity against the original rooted module.
+exec(compile(Path("tools/check_rooted_parity.py").read_text(),"tools/check_rooted_parity.py","exec"))

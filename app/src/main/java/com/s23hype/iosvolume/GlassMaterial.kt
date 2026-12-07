@@ -14,7 +14,7 @@ internal object GlassMaterial {
             p.color=Color.WHITE;p.shader=blur;p.alpha=a
             c.drawRoundRect(r,rad,rad,p);p.shader=null
         }else{
-            p.color=Color.argb((a*.82f).toInt(),32,35,43)
+            p.color=Color.argb((a*.62f).toInt(),43,48,59)
             c.drawRoundRect(r,rad,rad,p)
         }
         if(theme==0){
@@ -51,7 +51,7 @@ internal object GlassMaterial {
                 p.color=Color.WHITE;p.shader=source;p.alpha=a
                 c.drawRoundRect(r,rad,rad,p);p.shader=null
                 p.color=Color.argb((a*.46f).toInt(),0,0,0)
-            }else p.color=Color.argb((a*.86f).toInt(),23,23,23)
+            }else p.color=Color.argb((a*.68f).toInt(),23,23,23)
             c.drawRoundRect(r,rad,rad,p);return
         }
         surface(c,p,r,rad,source,settings.sliderTheme,opacity,1f)

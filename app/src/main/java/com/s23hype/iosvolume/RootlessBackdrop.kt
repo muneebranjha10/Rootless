@@ -16,6 +16,7 @@ internal class RootlessBackdrop(
     private val service:AccessibilityService,
     private val visible:()->Boolean,
     private val settings:()->VolumeSettings,
+    private val mixerVisible:()->Boolean,
     private val publish:(Bitmap,Bitmap,Rect,Float,Float)->Unit,
     private val clear:()->Unit
 ){
@@ -44,13 +45,14 @@ internal class RootlessBackdrop(
     fun pause(){running=false;generation++;main.removeCallbacks(tick)}
     fun stop(){pause();lastWindowId=-1;lastBounds.setEmpty();clear()}
     fun close(){stop();closed=true;worker.shutdownNow()}
-    private fun next(){if(running && !closed){main.removeCallbacks(tick);main.postDelayed(tick,350L)}}
+    private fun next(){if(running && !closed){main.removeCallbacks(tick);main.postDelayed(tick,if(settings().batteryGlass || settings().extra(HudExtras.ECO))650L else 350L)}}
     private fun window():AccessibilityWindowInfo?=runCatching{
         service.windows.firstOrNull{it.type==AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive && it.displayId==android.view.Display.DEFAULT_DISPLAY}
     }.getOrNull()
     private fun capture(){
         if(closed || !running || !visible() || !RootlessOptions.capture(service)){stop();return}
         if(Build.VERSION.SDK_INT<34){stop();return}
+        if(settings().exactLandscapeMode && !mixerVisible() && !settings().landscapeLiveBlur){clear();next();return}
         if(busy){next();return}
         val win=window()
         if(win==null){stop();if(visible() && RootlessOptions.capture(service)){running=true;next()};return}

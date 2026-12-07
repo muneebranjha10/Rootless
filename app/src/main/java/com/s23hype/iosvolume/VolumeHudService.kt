@@ -123,7 +123,7 @@ class VolumeHudService : AccessibilityService() {
     private var lastCrop=android.graphics.Rect()
     private var lastSx=1f
     private var lastSy=1f
-    private val backdrop by lazy { RootlessBackdrop(this, { shown && !isLocked() }, { settings },
+    private val backdrop by lazy { RootlessBackdrop(this, { shown && !isLocked() }, { settings }, { mixer!=null },
         { sharp,blur,rect,sx,sy ->
             if(shown && !isLocked()){lastSharp=sharp;lastBlur=blur;lastCrop.set(rect);lastSx=sx;lastSy=sy;capsule?.setBackdrop(blur,rect,sx,sy,sharp);mixer?.setBackdrop(sharp,rect,sx,sy,blur)}
         }, {lastSharp=null;lastBlur=null;capsule?.clearBackdrop();mixer?.clearBackdrop()}) }
@@ -333,7 +333,7 @@ private fun ensureOverlay() {
             val mx = audio.getStreamMaxVolume(s).coerceAtLeast(1)
             audio.getStreamVolume(s).toFloat() / mx
         }.getOrDefault(0f)
-        val cap = CapsuleView(this, fraction, ::onCapsuleAdjust, {hide();runCatching{audio.adjustStreamVolume(stream,AudioManager.ADJUST_SAME,AudioManager.FLAG_SHOW_UI)}}, {})
+        val cap = CapsuleView(this, fraction, ::onCapsuleAdjust, {resetOverlayState();runCatching{audio.adjustStreamVolume(stream,AudioManager.ADJUST_SAME,AudioManager.FLAG_SHOW_UI)}}, {})
         cap.setStyle(settings)
         cap.setAudioGlyph(VolumeRoute.icon(audio,stream), VolumeRoute.isCall(stream))
         appliedSettings = settings
@@ -354,11 +354,17 @@ private fun ensureOverlay() {
             preferredRefreshRate=requestedHz
             layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             setFitInsetsTypes(0)
+            softInputMode=WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             if (settings.lockscreenBar) {
                 flags = flags or WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
             }
         }
-        val root = FrameLayout(this).apply {
+        val root = object:FrameLayout(this){
+            override fun dispatchTouchEvent(event:MotionEvent):Boolean{
+                if(event.actionMasked==MotionEvent.ACTION_OUTSIDE && mixer!=null){closeMixer();return true}
+                return super.dispatchTouchEvent(event)
+            }
+        }.apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
             )
@@ -709,7 +715,7 @@ private fun runDragApply() {
         origin.offset((capXY[0]-mixerRect.left).toFloat(),(capXY[1]-mixerRect.top).toFloat())
         view.setOrigin(origin,cap.displayedLevel())
         lastSharp?.let{view.setBackdrop(it,lastCrop,lastSx,lastSy,lastBlur)}
-        cap.layoutParams=FrameLayout.LayoutParams(capRect.width(),capRect.height()).apply{leftMargin=capRect.left;topMargin=capRect.top}
+        cap.layoutParams=FrameLayout.LayoutParams(capRect.width(),capRect.height()).apply{leftMargin=capRect.left-mixerRect.left;topMargin=capRect.top-mixerRect.top}
         view.onOpenSoundSettings = { openSoundSettings() }
         view.onMixerAdjust = { s, f -> onMixerAdjust(s, f) }
         view.onMixerAdjustFinished = { onMixerAdjustFinished() }
@@ -719,8 +725,8 @@ private fun runDragApply() {
         container?.addView(view, FrameLayout.LayoutParams(
             mixerRect.width(), mixerRect.height()
         ).apply {
-            leftMargin = mixerRect.left
-            topMargin = mixerRect.top
+            leftMargin = 0
+            topMargin = 0
         })
         container?.setOnTouchListener { _, event ->
             if (mixer != null && event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -728,8 +734,8 @@ private fun runDragApply() {
                 true
             } else false
         }
-        val size = screenSize()
-        val target=android.graphics.Rect(0,0,size.x,size.y)
+        val target=mixerRect
+        params?.let{it.flags=it.flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH}
         main.removeCallbacks(dismissRunnable)
         RefreshTarget.request(view,requestedHz)
         awaitLayout(root,target,{view.width==mixerRect.width() && view.height==mixerRect.height()}){
@@ -783,6 +789,7 @@ private fun runDragApply() {
                     scheduleDismiss()
                 }
             }
+            params?.let{it.flags=it.flags and WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH.inv()}
             resizeWindow(rect)
         }
     }
@@ -830,54 +837,57 @@ private fun runDragApply() {
     private fun dp(v: Float): Int =
         (v * resources.displayMetrics.density + .5f).toInt()
 
+    private fun screenBounds():android.graphics.Rect{
+        val size=screenSize()
+        return if(size.x>0 && size.y>0)android.graphics.Rect(0,0,size.x,size.y)else android.graphics.Rect(wm.currentWindowMetrics.bounds)
+    }
+
+    private fun hudBounds():android.graphics.Rect{
+        val bounds=screenBounds()
+        if(settings.horizontalBar && !isLocked())return bounds
+        val insets=runCatching{wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
+            android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()
+        )}.getOrDefault(android.graphics.Insets.NONE)
+        val safe=android.graphics.Rect(bounds.left+insets.left,bounds.top+insets.top,bounds.right-insets.right,bounds.bottom-insets.bottom)
+        return if(safe.width()>=dp(245f) && safe.height()>=dp(250f))safe else bounds
+    }
+
     private fun plannedCapsuleRect(): android.graphics.Rect {
-        val size = screenSize()
-        val w = size.x
-        val h = size.y
-        val landscape = w > h
-        if(settings.exactLandscapeMode&&!isLocked())return LandscapeGlassGeometry.slot(android.graphics.Rect(0,0,w,h),resources.displayMetrics.density,settings.landscapePositionX,settings.landscapeY,settings.landscapeShowRouteButton,settings.landscapeShowLabel)
-        return if (settings.horizontalBar) {
-            val sw = dp(if (settings.exactIosBar) ExactIosGeometry.SLOT_LONG else if (settings.portraitLandscape) 230f else 204f).coerceAtMost(w)
-            val sh = dp(if (settings.exactIosBar) ExactIosGeometry.SLOT_SHORT else if (settings.portraitLandscape) 100f else 80f).coerceAtMost(h)
-            val left = ((w - sw) * settings.landscapePositionX).toInt().coerceIn(0, (w - sw).coerceAtLeast(0))
-            val top = ((h - sh) * settings.landscapeY).toInt().coerceIn(0, (h - sh).coerceAtLeast(0))
-            android.graphics.Rect(left, top, left + sw, top + sh)
-        } else {
-            val sw = dp(if (settings.exactIosBar) ExactIosGeometry.SLOT_SHORT else 100f).coerceAtMost(w)
-            val sh = dp(if (settings.exactIosBar) ExactIosGeometry.SLOT_LONG else 230f).coerceAtMost(h)
-            val minY = dp(36f).coerceAtMost((h - sh).coerceAtLeast(0))
-            val maxY = (h - sh - dp(24f)).coerceAtLeast(minY)
-            val top = (minY + (maxY - minY) * settings.height).toInt()
-            val left = if (settings.right) w - sw else 0
-            android.graphics.Rect(left, top, left + sw, top + sh)
+        val bounds=hudBounds()
+        val w=bounds.width();val h=bounds.height()
+        if(settings.exactLandscapeMode && !isLocked())return LandscapeGlassGeometry.slot(bounds,resources.displayMetrics.density,settings.landscapePositionX,settings.landscapeY,settings.landscapeShowRouteButton,settings.landscapeShowLabel)
+        if(settings.horizontalBar){
+            val sw=dp(if(settings.exactIosBar)ExactIosGeometry.SLOT_LONG else if(settings.portraitLandscape)230f else 204f).coerceAtMost(w)
+            val sh=dp(if(settings.exactIosBar)ExactIosGeometry.SLOT_SHORT else if(settings.portraitLandscape)100f else 80f).coerceAtMost(h)
+            val left=bounds.left+((w-sw)*settings.landscapePositionX).toInt()
+            val top=bounds.top+((h-sh)*settings.landscapeY).toInt()
+            return android.graphics.Rect(left,top,left+sw,top+sh)
         }
+        val sw=dp(if(settings.exactIosBar)ExactIosGeometry.SLOT_SHORT else 100f).coerceAtMost(w)
+        val sh=dp(if(settings.exactIosBar)ExactIosGeometry.SLOT_LONG else 230f).coerceAtMost(h)
+        val minY=dp(36f).coerceAtMost((h-sh).coerceAtLeast(0))
+        val maxY=(h-sh-dp(24f)).coerceAtLeast(minY)
+        val top=bounds.top+(minY+(maxY-minY)*settings.height).toInt()
+        val left=if(settings.right)bounds.right-sw else bounds.left
+        return android.graphics.Rect(left,top,left+sw,top+sh)
     }
 
     private fun plannedMixerRect(): android.graphics.Rect {
-        val size = screenSize()
-        val w = size.x
-        val h = size.y
-        val slot = plannedCapsuleRect()
-        return if (settings.horizontalBar) {
-            val mw = dp(300f).coerceAtMost(w)
-            val mh = dp(430f).coerceAtMost(h)
-            val left = (slot.centerX() - mw / 2).coerceIn(0, (w - mw).coerceAtLeast(0))
-            val top = (slot.centerY() - mh / 2).coerceIn(0, (h - mh).coerceAtLeast(0))
-            android.graphics.Rect(left, top, left + mw, top + mh)
-        } else {
-            val landscape = w > h
-            val mw = if (landscape) dp(340f).coerceAtMost(w)
-                else (w * .76f).toInt().coerceAtLeast(dp(245f)).coerceAtMost(w)
-            val mh = if (landscape) (h - dp(12f)).coerceIn(
-                slot.height().coerceAtMost(h), dp(350f).coerceAtMost(h)
-            ) else (h * .38f).toInt().coerceIn(dp(280f).coerceAtMost(h), dp(350f).coerceAtMost(h))
-            val left = if (settings.right) w - mw else 0
-            val top = (slot.top - dp(24f)).coerceIn(
-                maxOf(0, slot.top + slot.height() - mh),
-                minOf(slot.top, (h - mh).coerceAtLeast(0))
-            )
-            android.graphics.Rect(left, top, left + mw, top + mh)
+        val bounds=hudBounds()
+        val w=bounds.width();val h=bounds.height()
+        val slot=plannedCapsuleRect()
+        if(settings.horizontalBar){
+            val mw=dp(300f).coerceAtMost(w);val mh=dp(430f).coerceAtMost(h)
+            val left=(slot.left+(slot.width()-mw)/2).coerceIn(bounds.left,bounds.right-mw)
+            val top=(slot.top+(slot.height()-mh)/2).coerceIn(bounds.top,bounds.bottom-mh)
+            return android.graphics.Rect(left,top,left+mw,top+mh)
         }
+        val landscape=w>h
+        val mw=if(landscape)dp(340f).coerceAtMost(w)else (w*.76f).toInt().coerceAtLeast(dp(245f)).coerceAtMost(w)
+        val mh=if(landscape)(h-dp(12f)).coerceIn(slot.height().coerceAtMost(h),dp(350f).coerceAtMost(h))else (h*.38f).toInt().coerceIn(dp(280f).coerceAtMost(h),dp(350f).coerceAtMost(h))
+        val left=if(settings.right)bounds.right-mw else bounds.left
+        val top=(slot.top-dp(24f)).coerceIn(maxOf(bounds.top,slot.bottom-mh),minOf(slot.top,bounds.bottom-mh))
+        return android.graphics.Rect(left,top,left+mw,top+mh)
     }
 
     private fun resizeWindow(rect: android.graphics.Rect) {
