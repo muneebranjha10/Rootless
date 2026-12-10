@@ -1,6 +1,9 @@
-# iOSVolume Rootless Device Edition — 1.3.6
+# iOSVolume Rootless Live Blur Edition — 1.3.7
 
 A smaller Android 13+ accessibility volume overlay by s23_hype. No root, Shizuku, LSPosed, screen capture or network permission.
+
+## 1.3.7 experimental live app blur
+Android 14+ optional MediaProjection session with user consent and foreground notification. Choose one full-screen app, not the entire display. Full-display-sized or unsuitable source geometry is conservatively rejected; protected content is never bypassed. Frames are downsampled and blurred on a worker, with a target maximum of about 24 updates/s (unmeasured). Approximate app bounds mapping, not exact per-window alignment. No raw images published, no storage or network permission. Stop via app, system sharing controls, or screen off. Native blur and solid fallback remain. First setup and community titles use a local blur-to-clear text reveal.
 
 ## 1.3.6 device onboarding
 Confirm brand and Android version, enable Accessibility and wait for connection, then see an optional Telegram community popup. Setup state persists locally. Settings use real platform capability checks and conservative blur radius ranges; the selected profile supplies guidance and recommendations, not untested OEM-specific privileged APIs. Existing visual settings are preserved unless the user explicitly applies recommended settings.

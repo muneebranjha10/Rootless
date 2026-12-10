@@ -53,8 +53,12 @@ class LiteSettingsActivity:Activity(){
     }
     private fun section(title:String,subtitle:String=""):LinearLayout{
         val box=stack().apply{background=card();setPadding(dp(18),dp(16),dp(18),dp(16))}
-        box.addView(text(title,19f,ink,true))
-        if(subtitle.isNotEmpty())add(box,text(subtitle,13f,muted),5)
+        val titleView=text(title,19f,ink,true);box.addView(titleView)
+        if(!DeviceProfile.complete(this))SetupTextReveal.play(titleView)
+        if(subtitle.isNotEmpty()){
+            val subtitleView=text(subtitle,13f,muted);add(box,subtitleView,5)
+            if(!DeviceProfile.complete(this))SetupTextReveal.play(subtitleView,90)
+        }
         add(content,box,14)
         return box
     }
@@ -122,6 +126,24 @@ class LiteSettingsActivity:Activity(){
         if(::test.isInitialized)test.isEnabled=connected
     }
     private fun launch(action:String){runCatching{startActivity(Intent(action))}.onFailure{Toast.makeText(this,"Settings unavailable",Toast.LENGTH_SHORT).show()}}
+    private fun requestProjection(){
+        if(android.os.Build.VERSION.SDK_INT<34)return
+        if(!VolumeHudService.isConnected()){launch(Settings.ACTION_ACCESSIBILITY_SETTINGS);return}
+        if(LiveBlurCaptureService.running()){Toast.makeText(this,"Stop the current session first",Toast.LENGTH_SHORT).show();return}
+        runCatching{
+            val manager=getSystemService(android.media.projection.MediaProjectionManager::class.java)
+            startActivityForResult(manager.createScreenCaptureIntent(),902)
+        }.onFailure{Toast.makeText(this,"Screen sharing unavailable",Toast.LENGTH_SHORT).show()}
+    }
+    @Deprecated("Platform activity result for screen-sharing consent")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode!=902||resultCode!=RESULT_OK||data==null)return
+        runCatching{
+            startForegroundService(Intent(this,LiveBlurCaptureService::class.java).setAction(LiveBlurCaptureService.START)
+                .putExtra(LiveBlurCaptureService.RESULT,resultCode).putExtra(LiveBlurCaptureService.DATA,data))
+        }.onFailure{Toast.makeText(this,"Unable to start live blur",Toast.LENGTH_SHORT).show()}
+    }
     private fun showHud(){if(!VolumeHudService.testHud{ok->if(!ok)Toast.makeText(this,"HUD unavailable",Toast.LENGTH_SHORT).show()})launch(Settings.ACTION_ACCESSIBILITY_SETTINGS)}
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
@@ -208,8 +230,8 @@ class LiteSettingsActivity:Activity(){
         if(invite?.isShowing==true || isFinishing)return
         val box=stack().apply{background=card(0xff151923.toInt(),28);setPadding(dp(22),dp(22),dp(22),dp(18))}
         add(box,text("S23_HYPE",12f,accent,true),0)
-        add(box,text("Welcome to the community",26f,ink,true),8)
-        add(box,text("Join @s23_hype on Telegram for updates, new builds and feedback. Joining is optional.",14f,muted),10)
+        val headline=text("Welcome to the community",26f,ink,true);add(box,headline,8);SetupTextReveal.play(headline,70)
+        val details=text("Join @s23_hype on Telegram for updates, new builds and feedback. Joining is optional.",14f,muted);add(box,details,10);SetupTextReveal.play(details,180)
         add(box,button("Open Telegram channel",true){WelcomeFlow.openChannel(this)},16)
         add(box,button("Continue to iOSVolume"){
             if(!VolumeHudService.isEnabled(this)||!VolumeHudService.isConnected()){
@@ -231,7 +253,7 @@ class LiteSettingsActivity:Activity(){
         page=index;blurSwitch=null;content.removeAllViews()
         when(index){
             0->{
-                val box=section("Your volume, your style","Rootless  •  1.3.6  /  Device Edition")
+                val box=section("Your volume, your style","Rootless  •  1.3.7  /  Live Blur Edition")
                 add(box,text(DeviceProfile.brand(this)+"  ·  "+DeviceProfile.version(this),18f,accent,true),10)
                 add(box,text("Actual device: "+android.os.Build.MODEL+" · "+DeviceProfile.detectedVersion+" · "+if(DeviceProfile.highRefresh(this))"High-refresh display" else "Standard refresh",12f,muted),6)
                 add(box,button("Reconfigure device"){DeviceProfile.restart(this);renderSetup()},8)
@@ -250,6 +272,14 @@ class LiteSettingsActivity:Activity(){
                 }else{
                     add(blur,text("Unavailable on this device right now. Solid background is used; no fake live blur.",14f,muted),10)
                     add(blur,button("Check again"){renderPage(0)},8)
+                }
+                if(android.os.Build.VERSION.SDK_INT>=34){
+                    val capture=section("Live app blur (experimental)","Real selected-app pixels, processed in memory. For Android 14+.")
+                    add(capture,text("Choose ONE app in Android's screen-sharing dialog, not the entire screen. Use a full-screen app. Full-display-sized or incompatible sources are rejected to prevent feedback. Stop sharing anytime; no images are saved or uploaded.",13f,muted),8)
+                    add(capture,button("Start live app blur",true){requestProjection()},12)
+                    add(capture,button("Stop live app blur"){LiveBlurCaptureService.stop(this);Toast.makeText(this,"Screen sharing stopped",Toast.LENGTH_SHORT).show()},8)
+                    add(capture,text("Session: "+LiveBlurCaptureService.status,13f,accent),8)
+                    slider(capture,"Live app blur strength",8,DeviceProfile.maxBlur(this),RootlessOptions.blurRadius(this).coerceAtMost(DeviceProfile.maxBlur(this))," dp"){RootlessOptions.setBlurRadius(this,it)}
                 }
                 val quick=section("Quick setup","Choose a layout, set colors and adjust motion.")
                 add(quick,button("Apply recommended device settings"){update(DeviceProfile.recommended(this,cfg));RootlessOptions.setBlurRadius(this,DeviceProfile.recommendedRadius(this));Toast.makeText(this,"Recommended motion and blur strength applied",Toast.LENGTH_SHORT).show();renderPage(0)},8)
@@ -290,7 +320,7 @@ class LiteSettingsActivity:Activity(){
             }
             3->{
                 val about=section("iOSVolume Rootless","Created by s23_hype  •  Android 13+")
-                add(about,text("No root, Shizuku, screenshots, screen-reading content or network permission. Native blur is handled by Android. Actual device support varies.",14f,muted),10)
+                add(about,text("No root, Shizuku or network permission. Optional live app blur requires Android screen-sharing consent and processes pixels in memory only. Accessibility does not read screen content.",14f,muted),10)
                 add(about,button("Language"){UiText.choose(this)},10)
                 add(about,button("Telegram @s23_hype"){WelcomeFlow.openChannel(this)},8)
                 add(about,button("Licenses"){val t=runCatching{assets.open("licenses/credits.txt").bufferedReader().use{it.readText()}}.getOrDefault("See source repository for licenses.");AlertDialog.Builder(this).setTitle("Open source licenses").setMessage(t).setPositiveButton("Close",null).show()},8)

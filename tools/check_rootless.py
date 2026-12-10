@@ -5,7 +5,7 @@ ns="{http://schemas.android.com/apk/res/android}"
 manifest=ET.parse(root/"AndroidManifest.xml").getroot()
 assert not any(p.attrib[ns+"name"]=="android.permission.INTERNET" for p in manifest.findall("uses-permission"))
 assert manifest.find("application/provider") is None
-assert manifest.find("application/service").attrib[ns+"permission"]=="android.permission.BIND_ACCESSIBILITY_SERVICE"
+assert any(s.attrib.get(ns+"permission")=="android.permission.BIND_ACCESSIBILITY_SERVICE" for s in manifest.findall("application/service"))
 assert not list(root.rglob("Shizuku*.kt"))
 assert not list(root.rglob("ModuleMain.kt"))
 assert not (root/"resources/META-INF/xposed").exists()
@@ -45,3 +45,9 @@ assert "DeviceProfile.maxBlur(this)" in source("VolumeHudService")
 assert "Confirm brand" in ui and "Confirm Android version" in ui and "Continue to community" in ui
 assert "WelcomeFlow.openChannel(this)" in ui and "Continue to iOSVolume" in ui
 assert "VolumeHudService.isEnabled(c)&&VolumeHudService.isConnected()" in profile
+
+assert "FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION" in source("LiveBlurCaptureService")
+assert "createScreenCaptureIntent()" in ui
+assert "SetupTextReveal.play" in ui
+assert "width>=screenW && height>=screenH" in source("LiveBlurCaptureService")
+assert "publishProjectedBlur" in source("VolumeHudService")
