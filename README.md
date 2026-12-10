@@ -1,6 +1,9 @@
-# iOSVolume Rootless Public Beta — 1.4.3
+# iOSVolume Rootless Public Beta — 1.4.4
 
 A smaller Android 13+ accessibility volume overlay by s23_hype. No root, Shizuku, LSPosed, screen capture or network permission.
+
+## 1.4.4 second release audit
+Pair consumed hardware key down/up across resets; suppress recent duplicate local volume notifications, refresh audio caches after adjustment, reconcile newer drag requests, and allow stock key handling if custom UI fails before the key is queued. Portrait fade has a watchdog; stale blur expires independently of capture callback completion, busy capture polling is reduced, and the first frame fades in. CI now also enables Accessibility on its disposable emulator and checks volume HUD show/dismiss logs. No claim of full device compatibility or real 60 FPS capture.
 
 ## 1.4.3 release hardening
 Portrait mixer now fades out in its current window (180 ms) and dismisses the HUD completely; no morph back to a capsule or visible window resize. A new key press during the fade opens the normal capsule. Landscape retains the previous morph. Capture callback watchdog, stale-frame expiry, app-change invalidation during closing, audio drag revision guards, overlay teardown and mutually exclusive blur switch synchronization. GPU rendering and existing Android capture interval remain. Static checks and emulator startup are not physical-device animation tests.

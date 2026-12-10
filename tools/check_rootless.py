@@ -86,3 +86,9 @@ assert "resizeWindow(" not in portrait and "resetOverlayState()" in portrait
 assert "dragRevision.get()" in svc and "generation!=keyGeneration" in svc
 assert "callbackWatchdog" in source("RootlessBackdrop") and "serial!=requestSerial" in source("RootlessBackdrop")
 assert "syncingBlurSwitches" in ui
+
+assert "consumedKeys.remove(code)" in svc
+assert "recentLocalChange" in svc and "recordLocalChange" in svc
+assert "releaseDragWorker" in svc and "keyQueued || firstStepDown==null" in svc
+assert "main.postDelayed(expiry,1000L)" in source("RootlessBackdrop")
+assert "Accessibility service and volume HUD smoke test passed" in Path("tools/smoke_launch.sh").read_text()

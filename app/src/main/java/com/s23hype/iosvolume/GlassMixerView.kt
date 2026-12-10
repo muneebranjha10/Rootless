@@ -317,10 +317,11 @@ internal class GlassMixerView(
     }
     fun setBackdrop(bitmap:Bitmap,rect:Rect,x:Float,y:Float,blurred:Bitmap?=null) {
         if(disposed) return
+        val firstFrame=blurredBackdrop==null
         backdrop=BitmapShader(bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply { setFilterMode(BitmapShader.FILTER_MODE_LINEAR) }
         val sameBounds=crop==rect
         if(!sameBounds)backdropTransition.clear()
-        blurredBackdrop=backdropTransition.update(blurred,sameBounds && blurred===bitmap && RootlessOptions.smoothBlur(context))
+        blurredBackdrop=backdropTransition.update(blurred,(sameBounds||firstFrame) && blurred===bitmap && RootlessOptions.capture(context) && RootlessOptions.smoothBlur(context))
         crop.set(rect); sx=x; sy=y
         blurSx=blurred?.let{it.width.toFloat()/rect.width().coerceAtLeast(1)} ?: x
         blurSy=blurred?.let{it.height.toFloat()/rect.height().coerceAtLeast(1)} ?: y

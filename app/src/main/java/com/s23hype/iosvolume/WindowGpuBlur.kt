@@ -27,6 +27,8 @@ internal class WindowGpuBlur {
             try{canvas.drawBitmap(source,0f,0f,null)}finally{node.endRecording()}
             if(radius!=r){node.setRenderEffect(RenderEffect.createBlurEffect(r,r,Shader.TileMode.CLAMP));radius=r}
             val active=renderer?:return null
+            // Drop an unconsumed image from the preceding render before drawing.
+            reader?.acquireLatestImage()?.close()
             active.createRenderRequest().setWaitForPresent(true).syncAndDraw()
             val image=reader?.acquireLatestImage()?:return null
             // Own a stable, small frame before the ImageReader buffer can be reused.

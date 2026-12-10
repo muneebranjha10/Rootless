@@ -181,7 +181,7 @@ class LiteSettingsActivity:Activity(){
         return spinner
     }
     private fun renderSetup(){
-        navigation.visibility=View.GONE;content.removeAllViews();blurSwitch=null;setupContinue=null;setupConnection=null
+        navigation.visibility=View.GONE;content.removeAllViews();blurSwitch=null;windowBlurSwitch=null;captureStatus=null;setupContinue=null;setupConnection=null
         val step=DeviceProfile.step(this)
         val heading=section("Set up your device","STEP "+(step+1)+" OF 4")
         val progress=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
@@ -244,7 +244,7 @@ class LiteSettingsActivity:Activity(){
         page=index;blurSwitch=null;windowBlurSwitch=null;captureStatus=null;content.removeAllViews()
         when(index){
             0->{
-                val box=section("Your volume, your style","Rootless  •  1.4.3  /  Public Beta")
+                val box=section("Your volume, your style","Rootless  •  1.4.4  /  Public Beta")
                 add(box,text(DeviceProfile.brand(this)+"  ·  "+DeviceProfile.version(this),18f,accent,true),10)
                 add(box,text("Actual device: "+android.os.Build.MODEL+" · "+DeviceProfile.detectedVersion+" · "+if(DeviceProfile.highRefresh(this))"High-refresh display" else "Standard refresh",12f,muted),6)
                 add(box,button("Reconfigure device"){DeviceProfile.restart(this);renderSetup()},8)
@@ -355,7 +355,7 @@ class LiteSettingsActivity:Activity(){
             if(parsed==null)input.error="Use #RRGGBB or auto" else{apply(parsed);dialog.dismiss()}
         }};dialog.show()
     }
-    override fun onResume(){super.onResume();handler.removeCallbacks(poll);if(dashboardReady)poll.run()}
+    override fun onResume(){super.onResume();cfg=VolumeSettings.read(this,cfg).rootlessLite();handler.removeCallbacks(poll);if(dashboardReady)poll.run()}
     override fun onPause(){handler.removeCallbacks(poll);super.onPause()}
     override fun onDestroy(){handler.removeCallbacks(poll);invite?.dismiss();invite=null;super.onDestroy()}
     override fun onSaveInstanceState(out:Bundle){out.putInt("page",page);super.onSaveInstanceState(out)}

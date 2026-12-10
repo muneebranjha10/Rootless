@@ -184,6 +184,16 @@ class VolumeHudService : AccessibilityService() {
     @Volatile private var keyGeneration=0
     private val dragRevision=java.util.concurrent.atomic.AtomicLong(0L)
     private var pendingKeys=0
+    private val consumedKeys=mutableSetOf<Int>()
+    private data class LocalChange(val level:Int,val at:Long)
+    private val localChanges=java.util.concurrent.ConcurrentHashMap<Int,LocalChange>()
+    private fun recordLocalChange(snapshot:AudioSnapshot){
+        localChanges[snapshot.stream]=LocalChange(snapshot.level,SystemClock.uptimeMillis())
+    }
+    private fun recentLocalChange(which:Int,level:Int):Boolean{
+        val change=localChanges[which]?:return false
+        return change.level==level && SystemClock.uptimeMillis()-change.at<=700L
+    }
     private fun sampleAudio(which:Int):AudioSnapshot{
         val max=audio.getStreamMaxVolume(which).coerceAtLeast(1)
         val min=runCatching{audio.getStreamMinVolume(which)}.getOrDefault(0).coerceIn(0,max)
@@ -219,6 +229,7 @@ class VolumeHudService : AccessibilityService() {
                     handled=moved || if(down)before.level<=before.min else before.level>=before.max
                 }
                 result=after
+                if(handled)recordLocalChange(after)
             }catch(t:Throwable){Log.w(TAG,"Async volume step rejected",t)}
             // Do not issue a second adjustment on failure; show Android\u0027s real level instead.
             if(!handled)runCatching{audio.adjustStreamVolume(used,AudioManager.ADJUST_SAME,AudioManager.FLAG_SHOW_UI)}
@@ -243,7 +254,7 @@ class VolumeHudService : AccessibilityService() {
         override fun run(){
             if(shown || !closing)return
             if(capsule?.exitSettled()!=false || SystemClock.uptimeMillis()-exitStarted>=EXIT_MAX_MS){
-                closing=false;container?.visibility=View.GONE;syncNativeBlur();backdrop.stop()
+                closing=false;container?.visibility=View.GONE;syncNativeBlur();backdrop.stop();Log.d(TAG,"HUD hidden")
             }else main.postDelayed(this,16L)
         }
     }
@@ -267,13 +278,16 @@ class VolumeHudService : AccessibilityService() {
                 // A delayed duplicate broadcast from our own key adjustment must not reopen a closing HUD.
                 if(closing && changedStream==stream && lastObserved>=0 &&
                     runCatching{audio.getStreamVolume(stream)==lastObserved}.getOrDefault(false))return
-                if(changedStream>=0 && VolumeRoute.supported(changedStream) && !VolumeRoute.isRemote(changedStream))show(null,changedStream)
+                if(changedStream>=0 && VolumeRoute.supported(changedStream) && !VolumeRoute.isRemote(changedStream)){
+                    val current=runCatching{sampleAudio(changedStream)}.getOrNull()
+                    if(current!=null && !recentLocalChange(changedStream,current.level))show(null,changedStream)
+                }
                 return
             }
             mixer?.refreshLevels()
             if(changedStream!=-1 && changedStream!=stream)return
-            val level=runCatching{audio.getStreamVolume(stream)}.getOrDefault(-1)
-            if(level<0)return
+            val state=runCatching{sampleAudio(stream)}.getOrNull()?:return
+            val level=state.level;maxVolume=state.max;minVolume=state.min
             if(lastObserved==level)return
             lastObserved=level
             capsule?.setAudioGlyph(VolumeRoute.icon(audio,stream),VolumeRoute.isCall(stream))
@@ -295,6 +309,7 @@ class VolumeHudService : AccessibilityService() {
         runCatching { ensureOverlay() }.onFailure {
             Log.w(TAG, "Overlay pre-creation failed (will retry on first key press)", it)
         }
+        Log.i(TAG,"Accessibility service ready")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -308,11 +323,12 @@ class VolumeHudService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        hide()
+        resetOverlayState()
     }
 
     override fun onDestroy() {
         if(activeService===this)activeService=null
+        consumedKeys.clear();dragApplyHandler.removeCallbacksAndMessages(null)
         runCatching{wm.removeCrossWindowBlurEnabledListener(blurAvailability)}
         unregisterVolumeObserver()
         unregisterSettingsListener()
@@ -379,22 +395,25 @@ class VolumeHudService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event:KeyEvent):Boolean{
+        val code=event.keyCode
+        if(code!=KeyEvent.KEYCODE_VOLUME_DOWN&&code!=KeyEvent.KEYCODE_VOLUME_UP&&code!=KeyEvent.KEYCODE_VOLUME_MUTE)return false
+        val down=code==KeyEvent.KEYCODE_VOLUME_DOWN
+        // Always pair a consumed DOWN with its UP, even if the HUD was reset
+        // or interception was disabled while the key was held.
+        if(event.action==KeyEvent.ACTION_UP){
+            val consumed=consumedKeys.remove(code)
+            if(code!=KeyEvent.KEYCODE_VOLUME_MUTE&&repeatDown==down)stopKeyRepeat()
+            return consumed
+        }
+        if(event.action!=KeyEvent.ACTION_DOWN)return false
+        if(event.repeatCount>0)return code in consumedKeys
         if(audio.isVolumeFixed || !RootlessOptions.replaceKeys(this) || (isLocked()&&!settings.lockscreenBar))return false
-        if(event.keyCode==KeyEvent.KEYCODE_VOLUME_MUTE){
-            if(event.action!=KeyEvent.ACTION_DOWN || event.repeatCount>0)return false
-            return runCatching{onMuteKey()}.getOrDefault(false)
-        }
-        if(event.keyCode!=KeyEvent.KEYCODE_VOLUME_DOWN && event.keyCode!=KeyEvent.KEYCODE_VOLUME_UP)return false
-        val down=event.keyCode==KeyEvent.KEYCODE_VOLUME_DOWN
-        return when(event.action){
-            KeyEvent.ACTION_DOWN -> if(event.repeatCount>0 && repeatDown==down)true else{
-                val consumed=onVolumeKeySafe(down)
-                if(consumed)startKeyRepeat(down)
-                consumed
-            }
-            KeyEvent.ACTION_UP -> {val consumed=repeatDown==down;if(consumed)stopKeyRepeat();consumed}
-            else -> false
-        }
+        val consumed=if(code==KeyEvent.KEYCODE_VOLUME_MUTE)runCatching{onMuteKey()}.getOrDefault(false) else onVolumeKeySafe(down)
+        if(consumed){
+            consumedKeys.add(code)
+            if(code!=KeyEvent.KEYCODE_VOLUME_MUTE)startKeyRepeat(down)
+        }else consumedKeys.remove(code)
+        return consumed
     }
 
     private fun startKeyRepeat(down: Boolean) {
@@ -421,7 +440,7 @@ class VolumeHudService : AccessibilityService() {
     }
 
     private fun onVolumeKey(down:Boolean):Boolean{
-        if(mixerClosing && !settings.horizontalBar){resetOverlayState();return show(down)}
+        if(mixerClosing){resetOverlayState();return show(down)}
         if(!shown)return show(down)
         return step(down)
     }
@@ -541,11 +560,12 @@ private fun ensureOverlay() {
 private fun show(firstStepDown: Boolean?,observedStream:Int?=null): Boolean {
         if(audio.isVolumeFixed || (isLocked()&&!settings.lockscreenBar))return false
         val fraction: Float
+        var keyQueued=false
         try {
             ensureOverlay()
             applySettingsIfChanged()
             stream=observedStream ?: chooseStream()
-            val state=if(firstStepDown!=null)audioCache[stream] else sampleAudio(stream)
+            val state=if(firstStepDown!=null)audioCache[stream]?:sampleAudio(stream) else sampleAudio(stream)
             if(state!=null){maxVolume=state.max;minVolume=state.min;lastObserved=state.level}
             fraction=if(lastObserved>=0)lastObserved.toFloat()/maxVolume.coerceAtLeast(1) else capsule?.displayedLevel() ?: 0f
         } catch (t: Throwable) {
@@ -573,21 +593,22 @@ private fun show(firstStepDown: Boolean?,observedStream:Int?=null): Boolean {
             if(!reversing)cap.open(settings.thinFirst)
             shown = true
             syncNativeBlur()
-            if(firstStepDown!=null){cap.hardwarePress();cap.setPressCount(if(cap.isCompact())2 else 1,if(firstStepDown)-1 else 1);queueKeyStep(firstStepDown)}
+            if(firstStepDown!=null){cap.hardwarePress();cap.setPressCount(if(cap.isCompact())2 else 1,if(firstStepDown)-1 else 1);queueKeyStep(firstStepDown);keyQueued=true}
+            Log.d(TAG,"HUD shown")
             backdrop.start()
             scheduleDismiss()
             true
         } catch (t: Throwable) {
             Log.w(TAG, "Show failed at UI stage after volume step; panel rebuilds next press", t)
             resetOverlayState()
-            runCatching{audio.adjustStreamVolume(stream,AudioManager.ADJUST_SAME,AudioManager.FLAG_SHOW_UI)}
-            true
+            if(keyQueued)runCatching{audio.adjustStreamVolume(stream,AudioManager.ADJUST_SAME,AudioManager.FLAG_SHOW_UI)}
+            keyQueued || firstStepDown==null
         }
     }
 
     private fun hide() {
         if(!shown || closing)return
-        if(capsule?.touchInProgress()==true && mixer==null){scheduleDismiss();return}
+        if(mixer==null && (capsule?.touchInProgress()==true||pendingKeys>0||dragApplyScheduled.get())){scheduleDismiss();return}
         if(mixer!=null){closeMixer();return}
         stopKeyRepeat()
         dragTargetFraction=-1f;dragTargetStream=-1
@@ -661,9 +682,11 @@ private fun useMusicStream() {
 
 private fun refreshFromAudio(haptic: Boolean = false): Float {
         val before = lastObserved
-        val current = runCatching { audio.getStreamVolume(stream) }.getOrDefault(before)
+        val state=runCatching{sampleAudio(stream)}.getOrNull()
+        if(state!=null){maxVolume=state.max;minVolume=state.min}
+        val current=state?.level?:before.coerceAtLeast(0)
         lastObserved = current
-        val fraction = current.toFloat() / maxVolume
+        val fraction = (current.toFloat() / maxVolume.coerceAtLeast(1)).coerceIn(0f,1f)
         if (haptic && before >= 0 && before != current) capsule?.volumeStepHaptic()
         if (!dragApplyActive && mixer==null) capsule?.syncActualVolume(fraction)
         return fraction
@@ -697,9 +720,16 @@ private fun onMixerAdjustFinished() {
         dragActive = false
     }
 
+private fun releaseDragWorker(revision:Long,retry:Boolean=false){
+        dragApplyScheduled.set(false)
+        if(activeService===this&&dragTargetFraction>=0f&&(retry||dragRevision.get()!=revision)&&dragApplyScheduled.compareAndSet(false,true)){
+            dragApplyHandler.post(dragApplyRunnable)
+        }
+    }
+
 private fun runDragApply() {
         val revision=dragRevision.get();val generation=keyGeneration
-        if(dragTargetFraction<0f||activeService!==this){dragApplyScheduled.set(false);return}
+        if(dragTargetFraction<0f||activeService!==this){releaseDragWorker(revision);return}
         dragApplyActive = true
         val runIsMixer = dragTargetStream >= 0
         var runStream = if (runIsMixer) dragTargetStream else stream
@@ -709,8 +739,8 @@ private fun runDragApply() {
             (f.coerceIn(0f, 1f) * runMax).roundToInt().coerceIn(runMin, runMax)
         var current = runCatching { audio.getStreamVolume(runStream) }.getOrDefault(-1)
         if (current < 0) {
-            main.post { if(generation==keyGeneration){dragApplyActive = false; if(shown)refreshFromAudio()} }
-            dragApplyScheduled.set(false)
+            main.post { if(generation==keyGeneration&&revision==dragRevision.get()){dragApplyActive = false; if(shown)refreshFromAudio()} }
+            releaseDragWorker(revision)
             return
         }
         var fellBack = false
@@ -755,26 +785,21 @@ private fun runDragApply() {
             Log.w(TAG, "Capsule drag ended at $current, target was ${targetFor(dragTargetFraction)} (stream=$runStream mode=${audio.mode})")
         }
         val moved = steps > 0
+        if(moved)runCatching{recordLocalChange(sampleAudio(runStream))}
         val endedOnMusic = runStream == AudioManager.STREAM_MUSIC
         main.post {
+            if(generation!=keyGeneration || revision!=dragRevision.get())return@post
             dragApplyActive = false
-            if(!shown || dragTargetFraction<0f || generation!=keyGeneration || revision!=dragRevision.get())return@post
+            if(!shown || dragTargetFraction<0f)return@post
             if (!runIsMixer && endedOnMusic && stream != AudioManager.STREAM_MUSIC) useMusicStream()
             refreshFromAudio(haptic = moved && !runIsMixer)
             if (runIsMixer) mixer?.refreshLevels(force = true)
             if (runIsMixer && endedInert) mixer?.notifyWorkerInert(runStream)
             scheduleDismiss()
         }
-        dragApplyScheduled.set(false)
-        val newer=dragRevision.get()!=revision && dragTargetFraction>=0f
-        if ((newer || (!reached && dragActive && !endedInert && dragReposts < MAX_DRAG_REPOSTS)) && activeService===this) {
-            dragReposts++
-            if (dragApplyScheduled.compareAndSet(false, true)) {
-                dragApplyHandler.post(dragApplyRunnable)
-            }
-        } else {
-            dragReposts = 0
-        }
+        val retry=!reached&&!endedInert&&generation==keyGeneration&&revision==dragRevision.get()&&dragTargetFraction>=0f&&dragReposts<MAX_DRAG_REPOSTS
+        if(retry)dragReposts++
+        releaseDragWorker(revision,retry)
     }
 
     private fun openMixer() {
@@ -846,7 +871,7 @@ private fun runDragApply() {
         val view=mixer ?: return
         if(mixerClosing)return
         mixerClosing=true
-        dragActive=false;dragTargetFraction=-1f;dragTargetStream=-1
+        dragActive=false;dragApplyActive=false;dragRevision.incrementAndGet();dragTargetFraction=-1f;dragTargetStream=-1
         container?.setOnTouchListener(null)
         main.removeCallbacks(mixerTimeout)
         if(!settings.horizontalBar){
@@ -858,6 +883,7 @@ private fun runDragApply() {
             root.animate().alpha(0f).setDuration(180L)
                 .setInterpolator(android.view.animation.LinearInterpolator())
                 .withEndAction{if(container===root&&mixer===view&&mixerClosing)resetOverlayState()}.start()
+            main.postDelayed({if(container===root&&mixer===view&&mixerClosing)resetOverlayState()},450L)
             return
         }
         val cap=capsule
@@ -907,7 +933,7 @@ private fun runDragApply() {
     private fun scheduleDismiss() {
         main.removeCallbacks(dismissRunnable)
         if (mixer != null) {if(!mixerClosing)touchMixerTimeout();return} // Mixer owns its timeout.
-        if(capsule?.touchInProgress()==true)return
+        if(!shown||capsule?.touchInProgress()==true)return
         val delay = when (settings.hudDuration) {
             1 -> 3000L
             2 -> 5000L

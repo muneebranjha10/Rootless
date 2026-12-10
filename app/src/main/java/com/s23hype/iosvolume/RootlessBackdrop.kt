@@ -33,7 +33,8 @@ internal class RootlessBackdrop(
     private var requestSerial=0L
     private var callbackWatchdog:Runnable?=null
     private fun cancelWatchdog(){callbackWatchdog?.let{main.removeCallbacks(it)};callbackWatchdog=null}
-    private fun invalidateFrame(){lastPublishedAt=0L;averagePeriod=0.0;clear()}
+    private val expiry=Runnable{if(running&&lastPublishedAt>0L&&SystemClock.uptimeMillis()-lastPublishedAt>=1000L){invalidateFrame();status="Frame expired · waiting for capture"}}
+    private fun invalidateFrame(){main.removeCallbacks(expiry);lastPublishedAt=0L;averagePeriod=0.0;clear()}
     private var closed=false
     private var lastWindowId=-1
     private var lastBounds=Rect()
@@ -50,6 +51,7 @@ internal class RootlessBackdrop(
             averagePeriod=if(averagePeriod==0.0)dt else averagePeriod*.7+dt*.3
         }
         lastPublishedAt=now;publishedCount++
+        main.removeCallbacks(expiry);main.postDelayed(expiry,1000L)
         val fps=if(averagePeriod>0)String.format(java.util.Locale.US,"%.1f",1000.0/averagePeriod)else "measuring"
         status=(if(gpuUsed)"GPU" else "CPU")+" · "+fps+" real capture FPS · "+processingMs+" ms processing"
         android.util.Log.d("iOSVolumeBlur",status+" · frames "+publishedCount)
@@ -72,7 +74,7 @@ internal class RootlessBackdrop(
         if(closed || running || !RootlessOptions.capture(service) || !visible())return
         running=true;generation++;resetMeter();main.post(tick)
     }
-    fun pause(){running=false;generation++;main.removeCallbacks(tick)}
+    fun pause(){running=false;generation++;main.removeCallbacks(tick);main.removeCallbacks(expiry)}
     fun windowChanged(){
         // Overlay/IME events do not necessarily mean the underlying app changed.
         // Do not invalidate an in-flight initial capture before a source is known.
@@ -106,7 +108,7 @@ internal class RootlessBackdrop(
         if(closed || !running || !visible() || !RootlessOptions.capture(service)){stop();return}
         if(Build.VERSION.SDK_INT<34){stop();return}
         if(settings().exactLandscapeMode && !mixerVisible() && !settings().landscapeLiveBlur){clear();next();return}
-        if(busy){next();return}
+        if(busy){main.removeCallbacks(tick);main.postDelayed(tick,80L);return}
         val wait=340L-(SystemClock.uptimeMillis()-lastRequestAt)
         if(wait>0){main.postDelayed(tick,wait);return}
         val win=window()
@@ -170,7 +172,7 @@ internal class RootlessBackdrop(
                             busy=false
                             val selected=window()
                             val selectedBounds=Rect();selected?.getBoundsInScreen(selectedBounds)
-                            if(result!=null&&epoch==generation&&running&&visible()&&RootlessOptions.capture(service)&&selected?.id==id&&selectedBounds==bounds){
+                            if(result!=null&&serial==requestSerial&&epoch==generation&&running&&visible()&&RootlessOptions.capture(service)&&selected?.id==id&&selectedBounds==bounds){
                                 recordFrame(usedGpu,processingMs)
                                 publish(result,result,bounds,result.width.toFloat()/bounds.width(),result.height.toFloat()/bounds.height())
                             }else{

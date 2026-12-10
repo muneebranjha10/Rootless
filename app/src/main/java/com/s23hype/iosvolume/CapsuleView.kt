@@ -310,11 +310,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private fun lerp(a: Float,b: Float,t: Float) = a + (b-a)*t
     fun setBackdrop(bitmap: Bitmap?, rect: Rect, sampleScale: Float, sampleScaleY: Float,raw:Bitmap?=null) {
         val sameBounds=crop==rect
+        val firstFrame=frame==null
         if(!sameBounds)backdropTransition.clear()
         frame = bitmap; crop = Rect(rect); scale = sampleScale; scaleY = sampleScaleY
         blurScaleX=bitmap?.let{it.width.toFloat()/rect.width().coerceAtLeast(1)} ?: sampleScale
         blurScaleY=bitmap?.let{it.height.toFloat()/rect.height().coerceAtLeast(1)} ?: sampleScaleY
-        backgroundShader = backdropTransition.update(bitmap,!previewBackdrop && sameBounds && raw===bitmap && RootlessOptions.smoothBlur(context))
+        backgroundShader = backdropTransition.update(bitmap,!previewBackdrop && (sameBounds||firstFrame) && raw===bitmap && RootlessOptions.capture(context) && RootlessOptions.smoothBlur(context))
         rawShader=raw?.let{BitmapShader(it,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply{setFilterMode(BitmapShader.FILTER_MODE_LINEAR)}}
         backdropDirty = true
         invalidate()
