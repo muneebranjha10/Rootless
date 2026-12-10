@@ -135,6 +135,7 @@ class VolumeHudService : AccessibilityService() {
     private var mixer: GlassMixerView? = null
     private var shown = false
     private var mixerClosing=false
+    private val mixerReturnSlot=android.graphics.Rect()
     private var layoutGeneration=0
     private var requestedHz=0f
     private fun refreshPreference():Float=runCatching{
@@ -606,7 +607,7 @@ private fun tearDown() {
 
     private fun resetOverlayState() {
         layoutGeneration++;keyGeneration++;pendingKeys=0
-        backdrop.stop();closing=false;mixerClosing=false;dragTargetFraction=-1f;dragTargetStream=-1
+        backdrop.stop();closing=false;mixerClosing=false;mixerReturnSlot.setEmpty();dragTargetFraction=-1f;dragTargetStream=-1
         stopKeyRepeat()
         dragActive = false
         dragApplyActive = false
@@ -778,6 +779,8 @@ private fun runDragApply() {
         view.setAudioGlyph(VolumeRoute.icon(audio,stream))
         val mixerRect = plannedMixerRect()
         val capRect=plannedCapsuleRect()
+        // Keep the original physical capsule slot throughout the mixer session.
+        mixerReturnSlot.set(capRect)
         val origin=cap.currentShape()
         if(origin.isEmpty)origin.set(cap.restingShape(cap.displayedLevel(),capRect.width(),capRect.height()))
         val capXY=IntArray(2);cap.getLocationOnScreen(capXY)
@@ -834,7 +837,7 @@ private fun runDragApply() {
         container?.setOnTouchListener(null)
         main.removeCallbacks(mixerTimeout)
         val cap=capsule
-        val rect=plannedCapsuleRect()
+        val rect=if(mixerReturnSlot.isEmpty)plannedCapsuleRect() else android.graphics.Rect(mixerReturnSlot)
         val root=container ?: return
         val xy=IntArray(2);view.getLocationOnScreen(xy)
         val fraction=currentFraction()
@@ -843,8 +846,11 @@ private fun runDragApply() {
             origin.offset((rect.left-xy[0]).toFloat(),(rect.top-xy[1]).toFloat())
             view.setOrigin(origin,fraction)
         }
-        view.closeAnimated{
-            if(mixer!==view)return@closeAnimated
+        // In portrait, a mixer row and the standalone capsule have different Y
+        // coordinates. A stationary dissolve avoids the visible up/down detour.
+        // Keep the original horizontal morph for landscape.
+        val finish:()->Unit=finish@{
+            if(mixer!==view)return@finish
             // Do not draw the old large mixer after the window switches to capsule bounds.
             view.visibility=View.INVISIBLE
             cap?.layoutParams=FrameLayout.LayoutParams(rect.width(),rect.height())
@@ -852,19 +858,31 @@ private fun runDragApply() {
                 if(mixer===view){
                     mixer=null;mixerClosing=false
                     cap?.let{
-                        it.translationY=0f
-                        it.resumeFromMixer(currentFraction())
+                        it.translationY=0f;it.alpha=1f
+                        if(settings.horizontalBar)it.resumeFromMixer(currentFraction())
                         lastBlur?.let{blur->it.setBackdrop(blur,lastCrop,lastSx,lastSy,lastSharp)}
                         it.setAudioGlyph(VolumeRoute.icon(audio,stream),VolumeRoute.isCall(stream))
                         it.visibility=View.VISIBLE
                     }
-                    view.dispose();root.removeView(view)
+                    view.dispose();root.removeView(view);mixerReturnSlot.setEmpty()
                     scheduleDismiss()
                 }
             }
             params?.let{it.flags=it.flags and WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH.inv()}
             resizeWindow(rect)
         }
+        if(!settings.horizontalBar && cap!=null){
+            val rootXY=IntArray(2);root.getLocationOnScreen(rootXY)
+            cap.layoutParams=FrameLayout.LayoutParams(rect.width(),rect.height()).apply{
+                leftMargin=rect.left-rootXY[0];topMargin=rect.top-rootXY[1]
+            }
+            cap.resetRootlessExit();cap.resumeFromMixer(fraction)
+            lastBlur?.let{blur->cap.setBackdrop(blur,lastCrop,lastSx,lastSy,lastSharp)}
+            cap.alpha=0f;cap.visibility=View.VISIBLE
+            // Draw the returning capsule above the mixer, at its final screen position.
+            cap.bringToFront()
+            view.closeRootlessStationary(cap,finish)
+        }else view.closeAnimated(finish)
     }
 
     private fun openSoundSettings() {

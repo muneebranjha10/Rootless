@@ -337,6 +337,28 @@ internal class GlassMixerView(
         appPage.show(false)
         animateTo(0f,if(horizontalBar)220L else 260L,false,done)
     }
+    /** Portrait close: dissolve in place into an already positioned capsule.
+     * No change to origin, panel bounds, or Y coordinate during the dissolve. */
+    fun closeRootlessStationary(cap:View,done:()->Unit){
+        active=-1;modePress=-1;tabPressed=false
+        pageAnimator?.cancel()
+        animator?.removeAllListeners();animator?.cancel()
+        val from=alpha
+        animator=ValueAnimator.ofFloat(0f,1f).apply{
+            duration=200L
+            interpolator=android.view.animation.PathInterpolator(.20f,.0f,.20f,1f)
+            addUpdateListener{
+                val t=it.animatedValue as Float
+                alpha=from*(1f-t);cap.alpha=t
+            }
+            addListener(object:android.animation.AnimatorListenerAdapter(){
+                override fun onAnimationEnd(animation:android.animation.Animator){
+                    if(!disposed){alpha=0f;cap.alpha=1f;done()}
+                }
+            })
+            start()
+        }
+    }
     private fun animateTo(to:Float,ms:Long,opening:Boolean,done:(()->Unit)?) {
         animator?.removeAllListeners(); animator?.cancel()
         animator=ValueAnimator.ofFloat(progress,to).apply {

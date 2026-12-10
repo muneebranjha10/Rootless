@@ -237,7 +237,7 @@ class LiteSettingsActivity:Activity(){
         page=index;blurSwitch=null;captureStatus=null;content.removeAllViews()
         when(index){
             0->{
-                val box=section("Your volume, your style","Rootless  •  1.4.1  /  Public Beta")
+                val box=section("Your volume, your style","Rootless  •  1.4.2  /  Public Beta")
                 add(box,text(DeviceProfile.brand(this)+"  ·  "+DeviceProfile.version(this),18f,accent,true),10)
                 add(box,text("Actual device: "+android.os.Build.MODEL+" · "+DeviceProfile.detectedVersion+" · "+if(DeviceProfile.highRefresh(this))"High-refresh display" else "Standard refresh",12f,muted),6)
                 add(box,button("Reconfigure device"){DeviceProfile.restart(this);renderSetup()},8)
