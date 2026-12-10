@@ -30,7 +30,8 @@ class LiteSettingsActivity:Activity(){
     private var cfg=VolumeSettings()
     private var page=0
     private val handler=Handler(Looper.getMainLooper())
-    private val poll=object:Runnable{override fun run(){refresh();handler.postDelayed(this,800)}}
+    private var dashboardReady=false
+    private val poll=object:Runnable{override fun run(){if(dashboardReady)runCatching{refresh()}.onFailure{android.util.Log.w("iOSVolumeLite","Status refresh failed",it)};handler.postDelayed(this,800)}}
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
     private fun card(color:Int=0xff13151b.toInt(),radius:Int=24)=GradientDrawable().apply{
         setColor(color);cornerRadius=dp(radius).toFloat();setStroke(dp(1),0xff272a33.toInt())
@@ -75,14 +76,15 @@ class LiteSettingsActivity:Activity(){
         }
         mark(selected.coerceIn(0,labels.lastIndex));add(parent,row,6)
     }
-    private fun slider(parent:LinearLayout,title:String,min:Int,max:Int,current:Int,unit:String="",change:(Int)->Unit){
+    private fun slider(parent:LinearLayout,title:String,lower:Int,upper:Int,current:Int,unit:String="",change:(Int)->Unit){
         val label=text(title+"  ·  "+current+unit,14f,ink,true);add(parent,label,12)
         val bar=SeekBar(this).apply{
-            this.max=max-min;progress=current.coerceIn(min,max)-min
+            val span=(upper-lower).coerceAtLeast(0)
+            this.min=0;this.max=span;this.progress=(current.coerceIn(lower,upper)-lower).coerceIn(0,span)
             progressTintList=ColorStateList.valueOf(accent);thumbTintList=ColorStateList.valueOf(accent)
             contentDescription=title
             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
-                override fun onProgressChanged(v:SeekBar?,p:Int,fromUser:Boolean){label.text=title+"  ·  "+(p+min)+unit;if(fromUser)change(p+min)}
+                override fun onProgressChanged(v:SeekBar?,p:Int,fromUser:Boolean){label.text=title+"  ·  "+(p+lower)+unit;if(fromUser)change(p+lower)}
                 override fun onStartTrackingTouch(v:SeekBar?){}
                 override fun onStopTrackingTouch(v:SeekBar?){}
             })
@@ -104,7 +106,12 @@ class LiteSettingsActivity:Activity(){
     private fun showHud(){if(!VolumeHudService.testHud{ok->if(!ok)Toast.makeText(this,"HUD unavailable",Toast.LENGTH_SHORT).show()})launch(Settings.ACTION_ACCESSIBILITY_SETTINGS)}
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
-        cfg=VolumeSettings.local(this).rootlessLite()
+        cfg=VolumeSettings.read(this).rootlessLite()
+        try { buildDashboard(state);dashboardReady=true }
+        catch(e:Exception){showRecovery(e)}
+        catch(e:LinkageError){showRecovery(e)}
+    }
+    private fun buildDashboard(state:Bundle?){
         window.statusBarColor=Color.BLACK;window.navigationBarColor=Color.BLACK
         window.insetsController?.setSystemBarsAppearance(0,android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
         val root=stack().apply{setBackgroundColor(Color.BLACK)}
@@ -112,22 +119,25 @@ class LiteSettingsActivity:Activity(){
         val top=stack().apply{setPadding(dp(22),dp(12),dp(22),dp(6))}
         add(top,text("S23_HYPE  /  ROOTLESS",11f,accent,true),0)
         add(top,text("iOSVolume",33f,ink,true),3)
-        root.addView(top)
+        root.addView(top,LinearLayout.LayoutParams(-1,-2))
         scroll=ScrollView(this).apply{isFillViewport=true;isVerticalScrollBarEnabled=false}
         content=stack().apply{setPadding(dp(18),dp(2),dp(18),dp(24))}
-        scroll.addView(content);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        scroll.addView(content,FrameLayout.LayoutParams(-1,-2));root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         val nav=LinearLayout(this).apply{gravity=Gravity.CENTER;setPadding(dp(12),dp(5),dp(12),dp(10))}
         listOf("Home","Style","Controls","About").forEachIndexed{i,label->
             nav.addView(button(label){renderPage(i)}.apply{textSize=12f;setPadding(dp(2),0,dp(2),0)},LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=dp(4)})
         }
-        root.addView(nav);setContentView(root);root.requestApplyInsets()
+        root.addView(nav,LinearLayout.LayoutParams(-1,-2));setContentView(root);root.requestApplyInsets()
         renderPage(state?.getInt("page")?.coerceIn(0,3)?:0)
     }
     private fun renderPage(index:Int){
+        try{renderPageContent(index)}catch(e:Exception){if(!dashboardReady)throw e else showRecovery(e)}
+    }
+    private fun renderPageContent(index:Int){
         page=index;content.removeAllViews()
         when(index){
             0->{
-                val box=section("Your volume, your style","Rootless Lite  •  1.3.3")
+                val box=section("Your volume, your style","Rootless Lite  •  1.3.4")
                 status=text("Checking Accessibility…",15f,ink,true);add(box,status,14)
                 blurStatus=text("",13f,muted);add(box,blurStatus,5)
                 add(box,button("Manage Accessibility",true){launch(Settings.ACTION_ACCESSIBILITY_SETTINGS)},14)
@@ -185,6 +195,20 @@ class LiteSettingsActivity:Activity(){
         refresh()
         if(AppMotion.enabled()){content.alpha=.5f;content.translationY=dp(8).toFloat();content.animate().alpha(1f).translationY(0f).setDuration(220).setInterpolator(AppMotion.enterCurve).start()}
     }
+    private fun showRecovery(error:Throwable){
+        dashboardReady=false
+        handler.removeCallbacks(poll)
+        android.util.Log.e("iOSVolumeLite","Dashboard failed",error)
+        // Do not wipe user preferences. Keep the native blur opt-in disabled for recovery.
+        runCatching{RootlessOptions.set(this,"nativeBlur",false)}
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(40),dp(24),dp(24));setBackgroundColor(Color.BLACK)}
+        panel.addView(TextView(this).apply{text="iOSVolume recovery";textSize=24f;setTextColor(Color.WHITE)})
+        panel.addView(TextView(this).apply{text="The dashboard encountered a device-specific error. Your saved settings are retained. Native blur was disabled for safety.\n"+error.javaClass.simpleName;setTextColor(Color.WHITE);setPadding(0,dp(12),0,dp(12))})
+        panel.addView(Button(this).apply{text="Open classic settings";setOnClickListener{startActivity(Intent(this@LiteSettingsActivity,MainActivity::class.java))}})
+        panel.addView(Button(this).apply{text="Accessibility settings";setOnClickListener{launch(Settings.ACTION_ACCESSIBILITY_SETTINGS)}})
+        panel.addView(Button(this).apply{text="Test volume HUD";setOnClickListener{showHud()}})
+        setContentView(panel)
+    }
     private fun pickColor(title:String,current:Int,apply:(Int)->Unit){
         val input=EditText(this).apply{setSingleLine();hint="#RRGGBB or auto";setText(if(current==0)"auto" else String.format(java.util.Locale.US,"#%06X",current and 0xffffff))}
         val dialog=AlertDialog.Builder(this).setTitle(title).setView(input).setNegativeButton("Cancel",null).setPositiveButton("Apply",null).create()
@@ -194,7 +218,7 @@ class LiteSettingsActivity:Activity(){
             if(parsed==null)input.error="Use #RRGGBB or auto" else{apply(parsed);dialog.dismiss()}
         }};dialog.show()
     }
-    override fun onResume(){super.onResume();handler.removeCallbacks(poll);poll.run()}
+    override fun onResume(){super.onResume();handler.removeCallbacks(poll);if(dashboardReady)poll.run()}
     override fun onPause(){handler.removeCallbacks(poll);super.onPause()}
     override fun onDestroy(){handler.removeCallbacks(poll);super.onDestroy()}
     override fun onSaveInstanceState(out:Bundle){out.putInt("page",page);super.onSaveInstanceState(out)}

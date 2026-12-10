@@ -91,6 +91,15 @@ class VolumeHudService : AccessibilityService() {
     private val blurAvailability=java.util.function.Consumer<Boolean>{main.post{if(activeService===this)syncNativeBlur()}}
     private fun renderSettings()=if(nativeBlurActive)settings.copy(theme=0,volumeTheme=0,mixerTheme=0)else settings
     private fun syncNativeBlur(){
+        runCatching{applyNativeBlur()}.onFailure{error->
+            Log.w(TAG,"Native blur disabled after window error",error)
+            nativeBlurActive=false
+            runCatching{RootlessOptions.set(this,"nativeBlur",false)}
+            params?.let{lp->runCatching{lp.flags=lp.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv();lp.blurBehindRadius=0;container?.let{wm.updateViewLayout(it,lp)}}}
+            runCatching{capsule?.setStyle(renderSettings());mixer?.setAppSettings(renderSettings())}
+        }
+    }
+    private fun applyNativeBlur(){
         val lp=params ?: return
         val root=container ?: return
         val requested=(shown || closing) && !isLocked() && RootlessOptions.nativeBlur(this) &&

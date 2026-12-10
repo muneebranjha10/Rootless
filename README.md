@@ -1,6 +1,9 @@
-# iOSVolume Rootless Lite — 1.3.3
+# iOSVolume Rootless Lite — 1.3.4
 
 A smaller Android 13+ accessibility volume overlay by s23_hype. No root, Shizuku, LSPosed, screen capture or network permission.
+
+## 1.3.4 startup hardening
+Explicit seekbar bounds, guarded legacy preferences and optional native blur, a classic-settings recovery path, and a CI Android 35 emulator launch check. The reported Samsung crash stack trace was unavailable, so this is a defensive fix rather than a confirmed root-cause diagnosis.
 
 ## New in 1.3.3
 New compact AMOLED settings dashboard with Home, Style, Controls and About. Optional real compositor blur uses Android's public FLAG_BLUR_BEHIND and blur radius API. It blurs the **whole screen behind the overlay**, not just the capsule. Off by default; fallback is opaque when Android reports blur unavailable or rejects the window request. No screenshots, MediaProjection or Shizuku. Actual overlay blur behavior needs device testing.

@@ -539,7 +539,7 @@ class MainActivity : Activity() {
             overrideActivityTransition(OVERRIDE_TRANSITION_OPEN,R.anim.glass_activity_enter,R.anim.glass_activity_under)
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE,R.anim.glass_activity_reveal,R.anim.glass_activity_exit)
         }
-        settings=VolumeSettings.local(this).rootlessLite();themeBlend=settings.theme.toFloat()
+        settings=VolumeSettings.read(this).rootlessLite();themeBlend=settings.theme.toFloat()
         window.statusBarColor=Color.TRANSPARENT;window.navigationBarColor=Color.TRANSPARENT
         window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
         window.decorView.systemUiVisibility=0
