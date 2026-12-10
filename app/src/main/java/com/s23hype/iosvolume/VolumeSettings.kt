@@ -14,7 +14,7 @@ internal data class VolumeSettings(val right: Boolean = false, val height: Float
         liquidBlur=false,blurRadiusDp=0,refractionPercent=0,bodyRefraction=false,
         exactIosBar=false,exactLandscapeMode=false,landscapeLiveBlur=false,landscapeLiquidFill=false,
         lockscreenBar=false,appVolume=false,appPackages=emptySet(),showMixerTabs=false,
-        mediaDuringCalls=false,batteryGlass=false,portraitExtras=0,landscapeExtras=0,
+        mediaDuringCalls=false,showSoundModes=false,batteryGlass=false,portraitExtras=0,landscapeExtras=0,
         customMotion=false,compactSize=false,holdExpand=false,volumeTitle=false,
         pressDepth=false,darkRim=false,fluidMotion=true,glassTint=0
     )

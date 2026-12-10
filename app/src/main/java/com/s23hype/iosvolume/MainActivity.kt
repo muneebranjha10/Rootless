@@ -446,8 +446,6 @@ class MainActivity : Activity() {
         group.elevation=0f
         body.addView(group,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(15)})
         group.addView(text(title,20f,Color.WHITE,true).apply{letterSpacing=-.025f},LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
-        val help=FeatureHelp.help(this,title)
-        if(help.isNotEmpty())group.addView(text(help,13f,0xffb6c1d2.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(12)})
         return group
     }
     private fun shape(color:Int,radius:Int=20,stroke:Int=0):GradientDrawable=GradientDrawable().apply{
@@ -789,7 +787,6 @@ class MainActivity : Activity() {
         val animations=section("Animation style")
         motion=GlassChoice(this,listOf("Classic","Wave","Particles")){update(settings.copy(motion=it));preview.playDemo()}
         animations.addView(motion,LinearLayout.LayoutParams(-1,dp(48)))
-        animations.addView(action("Animation studio"){showPage(6,true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         val studio=section("Animation studio")
         studio.addView(text("Preview uses the real capsule renderer. No device volume is changed.",12f,0xffaab7ca.toInt()))
         motionSandboxFrame=FrameLayout(this).apply{background=shape(0xff29374b.toInt(),20);clipChildren=true;clipToPadding=true}
@@ -888,7 +885,6 @@ class MainActivity : Activity() {
         val visibility=section("Mixer controls")
         lockscreenBar=Switch(this).apply{text=tr("Custom bar on lock screen");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(lockscreenBar=checked))}}
         visibility.addView(lockscreenBar,LinearLayout.LayoutParams(-1,dp(52)))
-        visibility.addView(text("Uses an accessibility overlay when Android allows it. Live sampling and the mixer stay off while locked.",12f,0xffaab7ca.toInt()))
         showTabs=Switch(this).apply{text=tr("System / Sound tabs");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showMixerTabs=checked))}}
         showSystem=Switch(this).apply{text=tr("Horizontal System volume");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showSystemVolume=checked))}}
         showModes=Switch(this).apply{text=tr("Sound / Vibrate / Silent");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showSoundModes=checked))}}
@@ -947,10 +943,8 @@ class MainActivity : Activity() {
         behavior.removeView(batteryGlass)
         colors.removeView(tintButton)
         visibility.removeView(lockscreenBar)
-        // Remove the lock-screen explanatory row, originally inserted just after the switch.
-        visibility.removeViewAt(0)
         visibility.removeView(showTabs)
-        animations.removeViewAt(1)
+        visibility.removeView(showModes)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT){if(currentPage!=0 || pendingPage!=null)showPage(0,true)else finish()}
         for(choice in listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,landscapeSide,startup,barStyle,portraitStyle,previewOrientation,motion,glowChoice,hudDuration,exactMaterialChoice)){
             glassViews.add(choice)
