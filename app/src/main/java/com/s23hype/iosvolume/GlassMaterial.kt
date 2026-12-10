@@ -7,6 +7,15 @@ import com.drdisagree.glasslayer.xposed.glass.LiquidGlassStyle
 /** Three distinct materials over a continuously updated backdrop.
  * Geometry and motion stay entirely in the existing renderers. */
 internal object GlassMaterial {
+    // A pending screenshot is not live blur. Use a gentle translucent placeholder
+    // only in explicitly enabled window capture mode; keep the regular solid mode unchanged.
+    const val WINDOW_PENDING_COLOR=0x4d2d323c
+    fun pendingWindowSurface(c:Canvas,p:Paint,r:RectF,rad:Float,opacity:Int){
+        val a=opacity.coerceIn(0,255)
+        p.style=Paint.Style.FILL;p.shader=null
+        p.color=Color.argb((a*.30f).toInt(),45,50,60);c.drawRoundRect(r,rad,rad,p)
+        p.color=Color.argb((a*.14f).toInt(),20,24,32);c.drawRoundRect(r,rad,rad,p)
+    }
     fun surface(c:Canvas,p:Paint,r:RectF,rad:Float,blur:Shader?,theme:Int,opacity:Int,expansion:Float){
         val a=opacity.coerceIn(0,255)
         p.style=Paint.Style.FILL;p.shader=null

@@ -556,6 +556,7 @@ private fun show(firstStepDown: Boolean?,observedStream:Int?=null): Boolean {
             cap.visibility = View.VISIBLE
             val reversing=closing
             closing=false
+            cap.resetRootlessExit()
             if(reversing)cap.reopenWithVolume(fraction)else cap.prepareOpenLevel(fraction)
             cap.setAudioGlyph(VolumeRoute.icon(audio,stream), VolumeRoute.isCall(stream))
             cap.onLongPress = { if (mixer == null && !isLocked()) openMixer() }
@@ -590,6 +591,7 @@ private fun show(firstStepDown: Boolean?,observedStream:Int?=null): Boolean {
         main.removeCallbacks(hideWindowRunnable)
         // Freeze the last valid texture, rather than flashing the fallback while sliding out.
         backdrop.pause()
+        capsule?.beginRootlessExit()
         shown=false;closing=true;exitStarted=SystemClock.uptimeMillis()
         capsule?.collapse()
         main.post(hideWindowRunnable)

@@ -237,7 +237,7 @@ class LiteSettingsActivity:Activity(){
         page=index;blurSwitch=null;captureStatus=null;content.removeAllViews()
         when(index){
             0->{
-                val box=section("Your volume, your style","Rootless  •  1.4.0  /  Public Beta")
+                val box=section("Your volume, your style","Rootless  •  1.4.1  /  Public Beta")
                 add(box,text(DeviceProfile.brand(this)+"  ·  "+DeviceProfile.version(this),18f,accent,true),10)
                 add(box,text("Actual device: "+android.os.Build.MODEL+" · "+DeviceProfile.detectedVersion+" · "+if(DeviceProfile.highRefresh(this))"High-refresh display" else "Standard refresh",12f,muted),6)
                 add(box,button("Reconfigure device"){DeviceProfile.restart(this);renderSetup()},8)
@@ -269,7 +269,7 @@ class LiteSettingsActivity:Activity(){
                             .setOnCancelListener{renderPage(0)}.show()
                     }
                     toggle(capture,"Smooth blur transitions",RootlessOptions.smoothBlur(this)){RootlessOptions.set(this,"smoothBlur",it)}
-                    add(capture,text("Smooth mode crossfades actual captured frames at display refresh; it does not increase capture FPS. The status below measures real incoming frames and processing time.",12f,muted),6)
+                    add(capture,text("Smooth mode targets 60 Hz or higher display-paced transitions between real frames; it does not increase capture FPS. The status below measures real incoming frames and processing time.",12f,muted),6)
                     add(capture,button("Test GPU window blur"){if(RootlessOptions.capture(this))showHud()else Toast.makeText(this,"Enable window blur first",Toast.LENGTH_SHORT).show()},8)
                     captureStatus=text("Window blur: "+VolumeHudService.windowBlurStatus(),13f,accent);add(capture,captureStatus!!,8)
                     slider(capture,"Window blur strength",8,DeviceProfile.maxBlur(this),RootlessOptions.blurRadius(this).coerceAtMost(DeviceProfile.maxBlur(this))," dp"){RootlessOptions.setBlurRadius(this,it)}

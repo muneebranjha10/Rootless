@@ -51,7 +51,7 @@ internal class RootlessBackdrop(
         android.util.Log.d("iOSVolumeBlur",status+" · frames "+publishedCount)
         pixelBudget=when{
             processingMs>100L->(pixelBudget*.8).coerceAtLeast(36000.0)
-            processingMs<45L->(pixelBudget*1.1).coerceAtMost(90000.0)
+            processingMs<45L && publishedCount%8==0->(pixelBudget*1.1).coerceAtMost(90000.0)
             else->pixelBudget
         }
     }
@@ -130,7 +130,13 @@ internal class RootlessBackdrop(
                                 publish(result,result,bounds,result.width.toFloat()/bounds.width(),result.height.toFloat()/bounds.height())
                             }else{
                                 result?.recycle()
-                                if(epoch==generation&&running){clear();status="Waiting for a valid window frame"}
+                                if(epoch==generation&&running){
+                                    // Preserve a recent, valid blurred frame only for a processing
+                                    // failure on the same window; never across a window or secure error.
+                                    val sameWindow=window()?.id==id
+                                    if(!sameWindow||lastPublishedAt==0L||SystemClock.uptimeMillis()-lastPublishedAt>700L)clear()
+                                    status="Waiting for a valid window frame"
+                                }
                             }
                             if(running)next()
                         }

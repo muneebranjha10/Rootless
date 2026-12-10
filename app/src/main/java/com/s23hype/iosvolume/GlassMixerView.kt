@@ -457,6 +457,9 @@ internal class GlassMixerView(
     private fun drawSliderMaterial(c:Canvas,paint:Paint,r:RectF,rad:Float,opacity:Int,lens:LiquidMaterial?){
         val alpha=opacity.coerceIn(0,255)
         if(alpha==0 || r.isEmpty)return
+        if(backdrop==null && blurredBackdrop==null && RootlessOptions.capture(context)){
+            GlassMaterial.pendingWindowSurface(c,paint,r,rad,alpha);return
+        }
         val optical=materialTheme==2 && lens?.draw(c,paint,r,rad,backdrop ?: blurredBackdrop,alpha,0x3a182231,volumeOptics=true,heavy=heavyGlass,softSource=blurredBackdrop)==true
         if(!optical){
             // Every non-refractive track samples the real live blur, not the
@@ -469,6 +472,10 @@ internal class GlassMixerView(
         }
     }
     private fun drawPanelMaterial(c:Canvas,r:RectF,rad:Float,theme:Int,opacity:Int,lens:LiquidMaterial){
+        if(backdrop==null && blurredBackdrop==null && RootlessOptions.capture(context)){
+            GlassMaterial.pendingWindowSurface(c,p,r,rad,opacity)
+            GlassMaterial.edge(c,p,r,rad,theme,opacity,d);return
+        }
         if(theme!=2 || !lens.draw(c,p,r,rad,backdrop ?: blurredBackdrop,opacity,0x301c2331,volumeOptics=true,heavy=heavyGlass,softSource=blurredBackdrop))
             GlassMaterial.surface(c,p,r,rad,if(theme==2 && !liquidBlur && !palette.safeGlass)backdrop ?: blurredBackdrop else blurredBackdrop ?: backdrop,theme,opacity,1f)
         GlassMaterial.edge(c,p,r,rad,theme,opacity,d)

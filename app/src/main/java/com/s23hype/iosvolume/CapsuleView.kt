@@ -107,6 +107,32 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private var blurScaleY=1f
     private var frame: Bitmap? = null
     private val lastShape = RectF()
+    private val rootlessExitShape=RectF()
+    private var rootlessExitStart=1f
+    private var rootlessExitVis=1f
+    /** Rootless vertical exit follows the last drawn pill, never its changing stretch geometry. */
+    fun beginRootlessExit(){
+        rootlessExitShape.setEmpty()
+        if(horizontalBar||previewBackdrop||lastShape.isEmpty)return
+        rootlessExitShape.set(lastShape)
+        rootlessExitStart=shown.coerceIn(.01f,1f)
+        rootlessExitVis=rootlessExitStart
+        target=level;velocity=0f
+        expandTarget=expanded;shapeVelocity=0f
+    }
+    fun resetRootlessExit(){rootlessExitShape.setEmpty()}
+    private fun stableExitVisibility(value:Float):Float{
+        if(showTarget!=0f||rootlessExitShape.isEmpty)return value
+        rootlessExitVis=min(rootlessExitVis,value)
+        return rootlessExitVis
+    }
+    private fun anchorRootlessExit(vis:Float){
+        if(showTarget!=0f||rootlessExitShape.isEmpty)return
+        val remaining=(vis/rootlessExitStart).coerceIn(0f,1f)
+        shape.set(rootlessExitShape)
+        val distance=if(rightSide)width-rootlessExitShape.left+dp(3f) else rootlessExitShape.right+dp(3f)
+        shape.offset((if(rightSide)1f else -1f)*distance*(1f-remaining),0f)
+    }
     private var backdropDirty = true
     private var previewBackdrop=false
     private var readyPosted = false
@@ -488,8 +514,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         val sharp=if(clear)rawShader else rawShader ?: backgroundShader
         val soft=backgroundShader
         val optical=materialTheme==2 && liquidMaterial.draw(c,p,shape,radius,sharp,opacity,if(palette.exactIosBar)0x71000000 else 0x301c2331,volumeOptics=true,heavy=heavyGlass,softSource=soft,hud=true)
-        if(!optical)GlassMaterial.hudSurface(c,p,shape,radius,
-            if(clear)sharp else soft ?: sharp,palette,opacity)
+        if(!optical){
+            val source=if(clear)sharp else soft ?: sharp
+            if(source==null && !previewBackdrop && RootlessOptions.capture(context))
+                GlassMaterial.pendingWindowSurface(c,p,shape,radius,opacity)
+            else GlassMaterial.hudSurface(c,p,shape,radius,source,palette,opacity)
+        }
         return optical
     }
     private fun drawCapsule(c: Canvas) {
@@ -502,7 +532,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
             lastShape.set(shape);return
         }
         if(horizontalBar){drawHorizontal(c);return}
-        val t = expanded.coerceIn(0f,1f); val vis = shown.coerceIn(0f,1f)
+        val t = expanded.coerceIn(0f,1f); val vis = stableExitVisibility(shown.coerceIn(0f,1f))
         // Recompute geometry so refraction, rim, fill and icon all follow the stretch.
         val elastic = (stretch*palette.motionFactor(palette.stretchAmount)).coerceIn(-1.12f,1.12f)
         // Reference: the lower cap is nearly stationary; the upper cap rises
@@ -531,6 +561,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         shape.set(centerX-actualW*.5f,cy-actualH*.5f,centerX+actualW*.5f,cy+actualH*.5f)
         if(palette.exactIosBar)ExactIosGeometry.shape(shape,d,width.toFloat(),height.toFloat(),false,rightSide,horizontalVerticalAnchor,expansion,exactHeld,vis,elastic)
         displaceForPress(vis)
+        anchorRootlessExit(vis)
         drawPressDepth(c,vis)
         val h = shape.height()
         val radius = shape.width()*.5f

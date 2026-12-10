@@ -1,6 +1,9 @@
-# iOSVolume Rootless Public Beta — 1.4.0
+# iOSVolume Rootless Public Beta — 1.4.1
 
 A smaller Android 13+ accessibility volume overlay by s23_hype. No root, Shizuku, LSPosed, screen capture or network permission.
+
+## 1.4.1 public beta candidate
+Anchored vertical dismissal uses the last visible capsule bounds and a monotonic horizontal retreat, avoiding vertical rebound during closing. Pending window blur uses a light translucent placeholder rather than a solid flash, with a first-frame fade and longer 300 ms vsync-paced crossfades. Reusable shader and normalized old/new texture coordinates support adaptive resolution. No true 60 FPS capture; physical display cadence is unmeasured. Protected/invalid windows still clear captured frames. Existing opt-in and solid mode remain.
 
 ## 1.4.0 public beta candidate
 Faster compact rail fill and shape response through a transient motion profile; one visual hardware-step prediction is reconciled with the actual audio result. Shorter mixer transitions, early fade of the wide return sheet, synchronized final texture handoff, and a bounded 900 ms exit watchdog. Duplicate closing-window volume broadcasts are ignored. The four pinned original animation/render sections and GPU blur engine remain unchanged. Physical device testing required before release.
