@@ -87,6 +87,32 @@ class VolumeHudService : AccessibilityService() {
 
     private var settings = VolumeSettings().rootlessLite()
     private var appliedSettings: VolumeSettings? = null
+    private var nativeBlurActive=false
+    private val blurAvailability=java.util.function.Consumer<Boolean>{main.post{if(activeService===this)syncNativeBlur()}}
+    private fun renderSettings()=if(nativeBlurActive)settings.copy(theme=0,volumeTheme=0,mixerTheme=0)else settings
+    private fun syncNativeBlur(){
+        val lp=params ?: return
+        val root=container ?: return
+        val requested=(shown || closing) && !isLocked() && RootlessOptions.nativeBlur(this) &&
+            runCatching{wm.isCrossWindowBlurEnabled}.getOrDefault(false)
+        val radius=if(requested)dp(RootlessOptions.blurRadius(this).toFloat()) else 0
+        val flag=WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        val desired=if(requested)lp.flags or flag else lp.flags and flag.inv()
+        var active=requested
+        if(lp.flags!=desired || lp.blurBehindRadius!=radius){
+            lp.flags=desired;lp.blurBehindRadius=radius
+            if(runCatching{wm.updateViewLayout(root,lp)}.isFailure){
+                active=false;lp.flags=lp.flags and flag.inv();lp.blurBehindRadius=0
+                runCatching{wm.updateViewLayout(root,lp)}
+            }
+        }
+        if(nativeBlurActive!=active){
+            nativeBlurActive=active
+            capsule?.setStyle(renderSettings())
+            mixer?.setAppSettings(renderSettings())
+            Log.i(TAG,"Native blur requested/available: "+active)
+        }
+    }
     private var container: FrameLayout? = null
     private var params: WindowManager.LayoutParams? = null
     private var capsule: CapsuleView? = null
@@ -191,7 +217,7 @@ class VolumeHudService : AccessibilityService() {
         override fun run(){
             if(shown || !closing)return
             if(capsule?.exitSettled()!=false || SystemClock.uptimeMillis()-exitStarted>=EXIT_MAX_MS){
-                closing=false;container?.visibility=View.GONE;backdrop.stop()
+                closing=false;container?.visibility=View.GONE;syncNativeBlur();backdrop.stop()
             }else main.postDelayed(this,16L)
         }
     }
@@ -231,6 +257,7 @@ class VolumeHudService : AccessibilityService() {
     override fun onServiceConnected() {
         settings = readDisplaySettings()
         activeService=this
+        runCatching{wm.addCrossWindowBlurEnabledListener(mainExecutor,blurAvailability)}
         backdrop.configure()
         startStayAlive()
         registerVolumeObserver()
@@ -256,6 +283,7 @@ class VolumeHudService : AccessibilityService() {
 
     override fun onDestroy() {
         if(activeService===this)activeService=null
+        runCatching{wm.removeCrossWindowBlurEnabledListener(blurAvailability)}
         unregisterVolumeObserver()
         unregisterSettingsListener()
         tearDown()
@@ -279,7 +307,7 @@ class VolumeHudService : AccessibilityService() {
                 nm.createNotificationChannel(channel)
             }
             val openApp = PendingIntent.getActivity(
-                this, 0, Intent(this, MainActivity::class.java),
+                this, 0, Intent(this, LiteSettingsActivity::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val notification = Notification.Builder(this, FG_CHANNEL_ID)
@@ -384,7 +412,7 @@ private fun ensureOverlay() {
             audio.getStreamVolume(s).toFloat() / mx
         }.getOrDefault(0f)
         val cap = CapsuleView(this, fraction, ::onCapsuleAdjust, {resetOverlayState();runCatching{audio.adjustStreamVolume(stream,AudioManager.ADJUST_SAME,AudioManager.FLAG_SHOW_UI)}}, {})
-        cap.setStyle(settings)
+        cap.setStyle(renderSettings())
         cap.setAudioGlyph(VolumeRoute.icon(audio,stream), VolumeRoute.isCall(stream))
         appliedSettings = settings
         val rect = plannedCapsuleRect()
@@ -435,8 +463,8 @@ private fun ensureOverlay() {
         if (appliedSettings == settings) return
         val old = appliedSettings
         appliedSettings = settings
-        capsule?.setStyle(settings)
-        mixer?.setAppSettings(settings)
+        capsule?.setStyle(renderSettings())
+        mixer?.setAppSettings(renderSettings())
         val positionChanged = old == null ||
             old.right != settings.right || old.height != settings.height ||
             old.horizontalBar != settings.horizontalBar ||
@@ -457,6 +485,7 @@ private fun ensureOverlay() {
                     applySettingsIfChanged()
                     backdrop.configure()
                     if(shown)backdrop.start()
+                    syncNativeBlur()
                 }
             }
         }
@@ -509,6 +538,7 @@ private fun show(firstStepDown: Boolean?,observedStream:Int?=null): Boolean {
             cap.onAdjustmentFinished = { dragActive = false; scheduleDismiss() }
             if(!reversing)cap.open(settings.thinFirst)
             shown = true
+            syncNativeBlur()
             if(firstStepDown!=null){cap.hardwarePress();cap.setPressCount(if(cap.isCompact())2 else 1,if(firstStepDown)-1 else 1);queueKeyStep(firstStepDown)}
             backdrop.start()
             scheduleDismiss()
@@ -562,6 +592,7 @@ private fun tearDown() {
             container = null
             runCatching { wm.removeView(root) }
         }
+        nativeBlurActive=false
         capsule = null
         params = null
         overlayReady = false
@@ -712,9 +743,9 @@ private fun runDragApply() {
             this, audio,
             if (settings.horizontalBar) settings.landscapePositionX > .5f else settings.right,
             settings.cyan, { touchMixerTimeout() }, { closeMixer() },
-            settings.motion, if(VolumeRoute.mixerPrimary(stream))stream else AudioManager.STREAM_MUSIC, settings
+            settings.motion, if(VolumeRoute.mixerPrimary(stream))stream else AudioManager.STREAM_MUSIC, renderSettings()
         )
-        view.setAppSettings(settings)
+        view.setAppSettings(renderSettings())
         view.setAudioGlyph(VolumeRoute.icon(audio,stream))
         val mixerRect = plannedMixerRect()
         val capRect=plannedCapsuleRect()

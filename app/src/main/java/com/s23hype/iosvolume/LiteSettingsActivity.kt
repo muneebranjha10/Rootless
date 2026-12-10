@@ -1,0 +1,201 @@
+package com.s23hype.iosvolume
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.widget.*
+
+/** Lightweight settings dashboard. No legacy root-only or simulated live-glass controls. */
+class LiteSettingsActivity:Activity(){
+    private val ink=0xfff4f5f7.toInt()
+    private val muted=0xffa5aab7.toInt()
+    private val accent=0xffa4bafa.toInt()
+    private lateinit var content:LinearLayout
+    private lateinit var scroll:ScrollView
+    private lateinit var status:TextView
+    private lateinit var blurStatus:TextView
+    private lateinit var test:Button
+    private var cfg=VolumeSettings()
+    private var page=0
+    private val handler=Handler(Looper.getMainLooper())
+    private val poll=object:Runnable{override fun run(){refresh();handler.postDelayed(this,800)}}
+    private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
+    private fun card(color:Int=0xff13151b.toInt(),radius:Int=24)=GradientDrawable().apply{
+        setColor(color);cornerRadius=dp(radius).toFloat();setStroke(dp(1),0xff272a33.toInt())
+    }
+    private fun ripple(color:Int)=RippleDrawable(ColorStateList.valueOf(0x25ffffff),card(color,18),null)
+    private fun text(s:String,size:Float=14f,color:Int=ink,bold:Boolean=false)=TextView(this).apply{
+        text=s;textSize=size;setTextColor(color);setLineSpacing(dp(3).toFloat(),1f)
+        if(bold)typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+    }
+    private fun stack()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+    private fun add(parent:LinearLayout,v:View,margin:Int=8,height:Int=-2){
+        parent.addView(v,LinearLayout.LayoutParams(-1,if(height<0)height else dp(height)).apply{topMargin=dp(margin)})
+    }
+    private fun section(title:String,subtitle:String=""):LinearLayout{
+        val box=stack().apply{background=card();setPadding(dp(18),dp(16),dp(18),dp(16))}
+        box.addView(text(title,19f,ink,true))
+        if(subtitle.isNotEmpty())add(box,text(subtitle,13f,muted),5)
+        add(content,box,14)
+        return box
+    }
+    private fun button(label:String,primary:Boolean=false,click:()->Unit)=Button(this).apply{
+        text=label;isAllCaps=false;textSize=15f;setTextColor(if(primary)Color.BLACK else ink)
+        background=ripple(if(primary)accent else 0xff232630.toInt())
+        minHeight=dp(48);minimumHeight=dp(48);setPadding(dp(14),dp(8),dp(14),dp(8))
+        setOnClickListener{click()};AppMotion.press(this,.96f)
+    }
+    private fun toggle(parent:LinearLayout,label:String,checked:Boolean,change:(Boolean)->Unit):Switch{
+        return Switch(this).apply{
+            text=label;textSize=15f;setTextColor(ink);isChecked=checked;minHeight=dp(52)
+            AmoledGlass.styleSwitch(this);setOnCheckedChangeListener{_,value->change(value)}
+            add(parent,this,4);AppMotion.press(this,.98f)
+        }
+    }
+    private fun choice(parent:LinearLayout,title:String,labels:List<String>,selected:Int,change:(Int)->Unit){
+        add(parent,text(title,13f,muted,true),14)
+        val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+        val buttons=ArrayList<Button>()
+        fun mark(i:Int){buttons.forEachIndexed{j,btn->btn.background=ripple(if(i==j)accent else 0xff232630.toInt());btn.setTextColor(if(i==j)Color.BLACK else ink)}}
+        labels.forEachIndexed{i,label->
+            val btn=button(label){mark(i);change(i)};btn.textSize=12f;btn.setPadding(dp(4),0,dp(4),0)
+            buttons.add(btn);row.addView(btn,LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=dp(if(i<labels.lastIndex)6 else 0)})
+        }
+        mark(selected.coerceIn(0,labels.lastIndex));add(parent,row,6)
+    }
+    private fun slider(parent:LinearLayout,title:String,min:Int,max:Int,current:Int,unit:String="",change:(Int)->Unit){
+        val label=text(title+"  ·  "+current+unit,14f,ink,true);add(parent,label,12)
+        val bar=SeekBar(this).apply{
+            this.max=max-min;progress=current.coerceIn(min,max)-min
+            progressTintList=ColorStateList.valueOf(accent);thumbTintList=ColorStateList.valueOf(accent)
+            contentDescription=title
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                override fun onProgressChanged(v:SeekBar?,p:Int,fromUser:Boolean){label.text=title+"  ·  "+(p+min)+unit;if(fromUser)change(p+min)}
+                override fun onStartTrackingTouch(v:SeekBar?){}
+                override fun onStopTrackingTouch(v:SeekBar?){}
+            })
+        };add(parent,bar,4,42)
+    }
+    private fun update(next:VolumeSettings){cfg=next.rootlessLite();VolumeSettings.save(this,cfg)}
+    private fun refresh(){
+        if(!::status.isInitialized || !::blurStatus.isInitialized)return
+        val enabled=VolumeHudService.isEnabled(this)
+        val connected=enabled && VolumeHudService.isConnected()
+        status.text=if(connected)"●  Accessibility connected" else if(enabled)"◌  Connecting to Android" else "○  Accessibility off"
+        status.setTextColor(if(connected)0xff8ce6b2.toInt()else 0xffffcf86.toInt())
+        val supported=runCatching{windowManager.isCrossWindowBlurEnabled}.getOrDefault(false)
+        blurStatus.text=when{!supported->"System blur unavailable · solid fallback";!RootlessOptions.nativeBlur(this)->"System blur available · switched off";else->"System blur requested · test on your device"}
+        blurStatus.setTextColor(if(supported)accent else muted)
+        if(::test.isInitialized)test.isEnabled=connected
+    }
+    private fun launch(action:String){runCatching{startActivity(Intent(action))}.onFailure{Toast.makeText(this,"Settings unavailable",Toast.LENGTH_SHORT).show()}}
+    private fun showHud(){if(!VolumeHudService.testHud{ok->if(!ok)Toast.makeText(this,"HUD unavailable",Toast.LENGTH_SHORT).show()})launch(Settings.ACTION_ACCESSIBILITY_SETTINGS)}
+    override fun onCreate(state:Bundle?){
+        super.onCreate(state)
+        cfg=VolumeSettings.local(this).rootlessLite()
+        window.statusBarColor=Color.BLACK;window.navigationBarColor=Color.BLACK
+        window.insetsController?.setSystemBarsAppearance(0,android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+        val root=stack().apply{setBackgroundColor(Color.BLACK)}
+        root.setOnApplyWindowInsetsListener{v,i->val b=i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout());v.setPadding(b.left,b.top,b.right,b.bottom);i}
+        val top=stack().apply{setPadding(dp(22),dp(12),dp(22),dp(6))}
+        add(top,text("S23_HYPE  /  ROOTLESS",11f,accent,true),0)
+        add(top,text("iOSVolume",33f,ink,true),3)
+        root.addView(top)
+        scroll=ScrollView(this).apply{isFillViewport=true;isVerticalScrollBarEnabled=false}
+        content=stack().apply{setPadding(dp(18),dp(2),dp(18),dp(24))}
+        scroll.addView(content);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        val nav=LinearLayout(this).apply{gravity=Gravity.CENTER;setPadding(dp(12),dp(5),dp(12),dp(10))}
+        listOf("Home","Style","Controls","About").forEachIndexed{i,label->
+            nav.addView(button(label){renderPage(i)}.apply{textSize=12f;setPadding(dp(2),0,dp(2),0)},LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=dp(4)})
+        }
+        root.addView(nav);setContentView(root);root.requestApplyInsets()
+        renderPage(state?.getInt("page")?.coerceIn(0,3)?:0)
+    }
+    private fun renderPage(index:Int){
+        page=index;content.removeAllViews()
+        when(index){
+            0->{
+                val box=section("Your volume, your style","Rootless Lite  •  1.3.3")
+                status=text("Checking Accessibility…",15f,ink,true);add(box,status,14)
+                blurStatus=text("",13f,muted);add(box,blurStatus,5)
+                add(box,button("Manage Accessibility",true){launch(Settings.ACTION_ACCESSIBILITY_SETTINGS)},14)
+                test=button("Test real volume HUD"){showHud()};add(box,test,8)
+                val blur=section("Live background blur","Android compositor effect, not a screenshot or a simulated glass texture.")
+                toggle(blur,"Native screen blur (experimental)",RootlessOptions.nativeBlur(this)){RootlessOptions.set(this,"nativeBlur",it);refresh()}
+                add(blur,text("Blurs the whole background while the HUD is visible. Some devices disable this effect. No capsule-only refraction.",13f,muted),6)
+                slider(blur,"Blur strength",8,48,RootlessOptions.blurRadius(this)," dp"){RootlessOptions.setBlurRadius(this,it)}
+                val quick=section("Quick setup","Choose a layout, set colors and adjust motion.")
+                add(quick,button("Customize volume bar"){renderPage(1)},8)
+                add(quick,button("Volume behavior"){renderPage(2)},8)
+            }
+            1->{
+                val layout=section("Layout","Separate portrait and landscape styles.")
+                choice(layout,"Portrait",listOf("Vertical","Horizontal","Classic"),cfg.portraitBarStyle){update(cfg.copy(portraitBarStyle=it))}
+                choice(layout,"Landscape",listOf("Vertical","Horizontal","Classic"),if(!cfg.horizontalBar)0 else if(cfg.portraitLandscape)2 else 1){update(cfg.copy(horizontalBar=it!=0,portraitLandscape=it==2))}
+                choice(layout,"Vertical side",listOf("Left","Right"),if(cfg.right)1 else 0){update(cfg.copy(right=it==1))}
+                slider(layout,"Vertical position",0,100,(cfg.height*100).toInt(),"%"){update(cfg.copy(height=it/100f))}
+                slider(layout,"Portrait horizontal X",0,100,(cfg.portraitX*100).toInt(),"%"){update(cfg.copy(portraitX=it/100f))}
+                slider(layout,"Portrait horizontal Y",0,100,(cfg.portraitY*100).toInt(),"%"){update(cfg.copy(portraitY=it/100f))}
+                slider(layout,"Landscape horizontal X",0,100,(cfg.landscapePositionX*100).toInt(),"%"){update(cfg.copy(landscapeX=it/100f))}
+                slider(layout,"Landscape horizontal Y",0,100,(cfg.landscapeY*100).toInt(),"%"){update(cfg.copy(landscapeY=it/100f))}
+                val motion=section("Motion and color","Original spring renderer; no simulated background capture.")
+                choice(motion,"Animation",listOf("Classic","Wave","Particles"),cfg.motion){update(cfg.copy(motion=it))}
+                choice(motion,"Edge glow",listOf("Off","Ice","Aurora"),cfg.glowStyle){update(cfg.copy(glowStyle=it))}
+                slider(motion,"Glow intensity",0,100,cfg.glowIntensity,"%"){update(cfg.copy(glowIntensity=it))}
+                add(motion,button("Bar color"){pickColor("Bar color",cfg.fillColor){update(cfg.copy(fillColor=it))}},10)
+                add(motion,button("Icon color"){pickColor("Icon color",cfg.iconColor){update(cfg.copy(iconColor=it,cyan=false))}},8)
+                add(motion,button("Glow color"){pickColor("Glow color",cfg.customGlow){update(cfg.copy(customGlow=it))}},8)
+                add(motion,button("Test real HUD",true){showHud()},12)
+            }
+            2->{
+                val keys=section("Volume keys","Android audio policy remains authoritative.")
+                toggle(keys,"Replace hardware volume keys",RootlessOptions.replaceKeys(this)){RootlessOptions.set(this,"replaceKeys",it)}
+                add(keys,text("Passive mode may show Android's stock panel as well.",13f,muted),4)
+                val behavior=section("Panel behavior")
+                toggle(behavior,"Start compact",cfg.thinFirst){update(cfg.copy(thinFirst=it))}
+                toggle(behavior,"Always full",cfg.keepFull){update(cfg.copy(keepFull=it))}
+                toggle(behavior,"Show percentage",cfg.showPercent){update(cfg.copy(showPercent=it))}
+                toggle(behavior,"Step haptics",cfg.stepHaptics){update(cfg.copy(stepHaptics=it))}
+                toggle(behavior,"System volume in mixer",cfg.showSystemVolume){update(cfg.copy(showSystemVolume=it))}
+                choice(behavior,"Visibility time",listOf("Default","3 sec","5 sec"),cfg.hudDuration){update(cfg.copy(hudDuration=it))}
+                add(behavior,button("System sound settings"){launch(Settings.ACTION_SOUND_SETTINGS)},10)
+            }
+            3->{
+                val about=section("iOSVolume Rootless Lite","Created by s23_hype  •  Android 13+")
+                add(about,text("No root, Shizuku, screenshots, screen-reading content or network permission. Native blur is handled by Android. Actual device support varies.",14f,muted),10)
+                add(about,button("Language"){UiText.choose(this)},10)
+                add(about,button("Telegram @s23_hype"){WelcomeFlow.openChannel(this)},8)
+                add(about,button("Licenses"){val t=runCatching{assets.open("licenses/credits.txt").bufferedReader().use{it.readText()}}.getOrDefault("See source repository for licenses.");AlertDialog.Builder(this).setTitle("Open source licenses").setMessage(t).setPositiveButton("Close",null).show()},8)
+                add(about,button("App info"){runCatching{startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+packageName))) }},8)
+            }
+        }
+        scroll.scrollTo(0,0)
+        refresh()
+        if(AppMotion.enabled()){content.alpha=.5f;content.translationY=dp(8).toFloat();content.animate().alpha(1f).translationY(0f).setDuration(220).setInterpolator(AppMotion.enterCurve).start()}
+    }
+    private fun pickColor(title:String,current:Int,apply:(Int)->Unit){
+        val input=EditText(this).apply{setSingleLine();hint="#RRGGBB or auto";setText(if(current==0)"auto" else String.format(java.util.Locale.US,"#%06X",current and 0xffffff))}
+        val dialog=AlertDialog.Builder(this).setTitle(title).setView(input).setNegativeButton("Cancel",null).setPositiveButton("Apply",null).create()
+        dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val value=input.text.toString().trim()
+            val parsed=runCatching{if(value.equals("auto",true))0 else Color.parseColor(value)}.getOrNull()
+            if(parsed==null)input.error="Use #RRGGBB or auto" else{apply(parsed);dialog.dismiss()}
+        }};dialog.show()
+    }
+    override fun onResume(){super.onResume();handler.removeCallbacks(poll);poll.run()}
+    override fun onPause(){handler.removeCallbacks(poll);super.onPause()}
+    override fun onDestroy(){handler.removeCallbacks(poll);super.onDestroy()}
+    override fun onSaveInstanceState(out:Bundle){out.putInt("page",page);super.onSaveInstanceState(out)}
+}

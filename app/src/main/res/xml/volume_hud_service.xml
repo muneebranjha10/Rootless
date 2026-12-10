@@ -8,4 +8,4 @@
     android:canRetrieveWindowContent="false"
     android:canTakeScreenshot="false"
     android:notificationTimeout="100"
-    android:settingsActivity="com.s23hype.iosvolume.MainActivity"/>
+    android:settingsActivity="com.s23hype.iosvolume.LiteSettingsActivity"/>

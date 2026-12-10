@@ -1,6 +1,9 @@
-# iOSVolume Rootless Lite — 1.3.2
+# iOSVolume Rootless Lite — 1.3.3
 
 A smaller Android 13+ accessibility volume overlay by s23_hype. No root, Shizuku, LSPosed, screen capture or network permission.
+
+## New in 1.3.3
+New compact AMOLED settings dashboard with Home, Style, Controls and About. Optional real compositor blur uses Android's public FLAG_BLUR_BEHIND and blur radius API. It blurs the **whole screen behind the overlay**, not just the capsule. Off by default; fallback is opaque when Android reports blur unavailable or rejects the window request. No screenshots, MediaProjection or Shizuku. Actual overlay blur behavior needs device testing.
 
 ## Included
 - Original capsule spring, wave and particle motion and mixer transitions.
@@ -9,7 +12,7 @@ A smaller Android 13+ accessibility volume overlay by s23_hype. No root, Shizuku
 - Accessibility setup, real HUD test, and passive mode.
 
 ## Removed from Lite
-Live blur, Liquid Glass refraction, capture permissions, Shizuku backend, reference optical layouts, individual app volume, advanced motion profiles, custom lock-screen panel and experimental extras. Legacy preferences are clamped when read and edited; the prior beta remains in Git history. The static surface intentionally differs from the original glass fallback.
+Screenshot-based live blur, Liquid Glass refraction, capture permissions, Shizuku backend, reference optical layouts, individual app volume, advanced motion profiles, custom lock-screen panel and experimental extras. Legacy preferences are clamped when read and edited; the prior beta remains in Git history. The static surface intentionally differs from the original glass fallback.
 
 ## Setup
 Enable Accessibility in Rootless setup and test the HUD. Android controls hardware key delivery, fixed-volume routes, ringer/DND policy and overlay availability; passive mode may show both panels. Use the stock panel if replacement fails. Android 13+ only. Actual device compatibility, animation FPS and audio behavior require physical testing.
