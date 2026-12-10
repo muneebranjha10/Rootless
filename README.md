@@ -1,6 +1,9 @@
-# iOSVolume Rootless Lite — 1.3.5
+# iOSVolume Rootless Device Edition — 1.3.6
 
 A smaller Android 13+ accessibility volume overlay by s23_hype. No root, Shizuku, LSPosed, screen capture or network permission.
+
+## 1.3.6 device onboarding
+Confirm brand and Android version, enable Accessibility and wait for connection, then see an optional Telegram community popup. Setup state persists locally. Settings use real platform capability checks and conservative blur radius ranges; the selected profile supplies guidance and recommendations, not untested OEM-specific privileged APIs. Existing visual settings are preserved unless the user explicitly applies recommended settings.
 
 ## 1.3.5 dashboard startup fix
 Emulator diagnostics confirmed a NullPointerException from PhoneWindow.getInsetsController before DecorView was installed. Optional system-bar styling now runs on the attached root after setContentView. Dashboard recovery no longer changes blur preferences. The home page has an explicit Enable and test native blur button; Android can still decline compositor blur on a particular device.

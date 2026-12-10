@@ -105,7 +105,7 @@ class VolumeHudService : AccessibilityService() {
         val root=container ?: return
         val requested=(shown || closing) && !isLocked() && RootlessOptions.nativeBlur(this) &&
             runCatching{wm.isCrossWindowBlurEnabled}.getOrDefault(false)
-        val radius=if(requested)dp(RootlessOptions.blurRadius(this).toFloat()) else 0
+        val radius=if(requested)dp(RootlessOptions.blurRadius(this).coerceAtMost(DeviceProfile.maxBlur(this)).toFloat()) else 0
         val flag=WindowManager.LayoutParams.FLAG_BLUR_BEHIND
         val desired=if(requested)lp.flags or flag else lp.flags and flag.inv()
         var active=requested

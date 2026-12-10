@@ -21,9 +21,14 @@ import android.widget.*
 class LiteSettingsActivity:Activity(){
     private val ink=0xfff4f5f7.toInt()
     private val muted=0xffa5aab7.toInt()
-    private val accent=0xffa4bafa.toInt()
+    private val accent=0xffb6d4ff.toInt()
     private lateinit var content:LinearLayout
     private lateinit var scroll:ScrollView
+    private lateinit var navigation:LinearLayout
+    private var setupContinue:Button?=null
+    private var setupConnection:TextView?=null
+    private var invite:AlertDialog?=null
+    private val navButtons=ArrayList<Button>()
     private lateinit var status:TextView
     private lateinit var blurStatus:TextView
     private lateinit var test:Button
@@ -34,7 +39,7 @@ class LiteSettingsActivity:Activity(){
     private var dashboardReady=false
     private val poll=object:Runnable{override fun run(){if(dashboardReady)runCatching{refresh()}.onFailure{android.util.Log.w("iOSVolumeLite","Status refresh failed",it)};handler.postDelayed(this,800)}}
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
-    private fun card(color:Int=0xff13151b.toInt(),radius:Int=24)=GradientDrawable().apply{
+    private fun card(color:Int=0xff101218.toInt(),radius:Int=26)=GradientDrawable().apply{
         setColor(color);cornerRadius=dp(radius).toFloat();setStroke(dp(1),0xff272a33.toInt())
     }
     private fun ripple(color:Int)=RippleDrawable(ColorStateList.valueOf(0x25ffffff),card(color,18),null)
@@ -93,12 +98,19 @@ class LiteSettingsActivity:Activity(){
     }
     private fun update(next:VolumeSettings){cfg=next.rootlessLite();VolumeSettings.save(this,cfg)}
     private fun refresh(){
+        if(!DeviceProfile.complete(this)){
+            val connected=VolumeHudService.isEnabled(this)&&VolumeHudService.isConnected()
+            setupContinue?.isEnabled=connected
+            setupConnection?.text=if(connected)"●  Accessibility connected" else "○  Waiting for Accessibility"
+            setupConnection?.setTextColor(if(connected)0xff8ce6b2.toInt() else muted)
+            return
+        }
         if(!::status.isInitialized || !::blurStatus.isInitialized)return
         val enabled=VolumeHudService.isEnabled(this)
         val connected=enabled && VolumeHudService.isConnected()
         status.text=if(connected)"●  Accessibility connected" else if(enabled)"◌  Connecting to Android" else "○  Accessibility off"
         status.setTextColor(if(connected)0xff8ce6b2.toInt()else 0xffffcf86.toInt())
-        val supported=runCatching{windowManager.isCrossWindowBlurEnabled}.getOrDefault(false)
+        val supported=DeviceProfile.blurAvailable(this)
         blurStatus.text=when{
             !RootlessOptions.nativeBlur(this)->if(supported)"System blur available · switched off" else "System blur unavailable · solid fallback"
             !supported->"Android reports blur unavailable · solid fallback"
@@ -123,15 +135,17 @@ class LiteSettingsActivity:Activity(){
         val root=stack().apply{setBackgroundColor(Color.BLACK)}
         root.setOnApplyWindowInsetsListener{v,i->val b=i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout());v.setPadding(b.left,b.top,b.right,b.bottom);i}
         val top=stack().apply{setPadding(dp(22),dp(12),dp(22),dp(6))}
-        add(top,text("S23_HYPE  /  ROOTLESS",11f,accent,true),0)
-        add(top,text("iOSVolume",33f,ink,true),3)
+        add(top,text("S23_HYPE   /   DEVICE EDITION",11f,accent,true),0)
+        add(top,text("iOSVolume",34f,ink,true),3)
         root.addView(top,LinearLayout.LayoutParams(-1,-2))
         scroll=ScrollView(this).apply{isFillViewport=true;isVerticalScrollBarEnabled=false}
         content=stack().apply{setPadding(dp(18),dp(2),dp(18),dp(24))}
         scroll.addView(content,FrameLayout.LayoutParams(-1,-2));root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        val nav=LinearLayout(this).apply{gravity=Gravity.CENTER;setPadding(dp(12),dp(5),dp(12),dp(10))}
+        val nav=LinearLayout(this).apply{gravity=Gravity.CENTER;setPadding(dp(12),dp(5),dp(12),dp(10));background=card(0xff0b0d12.toInt(),22)}
+        navigation=nav
         listOf("Home","Style","Controls","About").forEachIndexed{i,label->
-            nav.addView(button(label){renderPage(i)}.apply{textSize=12f;setPadding(dp(2),0,dp(2),0)},LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=dp(4)})
+            val tab=button(label){renderPage(i)}.apply{textSize=12f;setPadding(dp(2),0,dp(2),0)}
+            navButtons.add(tab);nav.addView(tab,LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=dp(4)})
         }
         root.addView(nav,LinearLayout.LayoutParams(-1,-2));setContentView(root);root.requestApplyInsets()
         // DecorView is installed by setContentView; query insets only after attachment.
@@ -141,28 +155,104 @@ class LiteSettingsActivity:Activity(){
                     android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
             }.onFailure{android.util.Log.w("iOSVolumeLite","Optional system bar styling unavailable",it)}
         }
-        renderPage(state?.getInt("page")?.coerceIn(0,3)?:0)
+        if(DeviceProfile.complete(this))renderPage(state?.getInt("page")?.coerceIn(0,3)?:0) else renderSetup()
+    }
+    private fun select(parent:LinearLayout,items:List<String>,initial:String):Spinner{
+        val spinner=Spinner(this).apply{
+            adapter=ArrayAdapter(this@LiteSettingsActivity,android.R.layout.simple_spinner_item,items).apply{setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)}
+            setSelection(items.indexOf(initial).coerceAtLeast(0))
+            background=card(0xff232630.toInt(),16)
+            setPadding(dp(12),0,dp(12),0)
+        }
+        add(parent,spinner,14,56)
+        return spinner
+    }
+    private fun renderSetup(){
+        navigation.visibility=View.GONE;content.removeAllViews();blurSwitch=null;setupContinue=null;setupConnection=null
+        val step=DeviceProfile.step(this)
+        val heading=section("Set up your device","STEP "+(step+1)+" OF 4")
+        val progress=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+        repeat(4){i->progress.addView(View(this).apply{background=card(if(i<=step)accent else 0xff252833.toInt(),4)},LinearLayout.LayoutParams(0,dp(5),1f).apply{marginEnd=dp(5)})}
+        add(heading,progress,14)
+        when(step){
+            0->{
+                val box=section("Choose your phone brand","Detected: "+DeviceProfile.detectedBrand+" · "+android.os.Build.MODEL)
+                val selected=select(box,DeviceProfile.brands,DeviceProfile.brand(this))
+                add(box,button("Confirm brand",true){DeviceProfile.confirmBrand(this,selected.selectedItem.toString());renderSetup()},18)
+            }
+            1->{
+                val box=section("Choose Android version","Detected: "+DeviceProfile.detectedVersion+". Actual system capabilities always take priority.")
+                val selected=select(box,DeviceProfile.versions,DeviceProfile.version(this))
+                add(box,button("Confirm Android version",true){DeviceProfile.confirmVersion(this,selected.selectedItem.toString());renderSetup()},18)
+            }
+            2->{
+                val box=section("Enable Accessibility",DeviceProfile.guidance(this))
+                setupConnection=text("",15f,ink,true);add(box,setupConnection!!,14)
+                add(box,button("Open Accessibility settings",true){launch(Settings.ACTION_ACCESSIBILITY_SETTINGS)},14)
+                add(box,text("Enable iOSVolume, then return here. The service must be connected before continuing. It listens for volume keys; it does not read screen content.",13f,muted),10)
+                setupContinue=button("Continue to community"){DeviceProfile.confirmAccessibility(this);renderSetup()};add(box,setupContinue!!,12)
+            }
+            3->{
+                val box=section("You're almost ready","Your device profile is saved locally.")
+                add(box,text(DeviceProfile.brand(this)+" · "+DeviceProfile.version(this),17f,accent,true),10)
+                add(box,button("Open community popup",true){showCommunity()},14)
+                rootCommunityPopup()
+            }
+        }
+        if(step>0)add(content,button("Back"){invite?.dismiss();DeviceProfile.back(this);renderSetup()},18)
+        scroll.scrollTo(0,0);refresh()
+        if(AppMotion.enabled()){content.animate().cancel();content.alpha=.6f;content.translationY=dp(10).toFloat();content.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(AppMotion.enterCurve).start()}
+    }
+    private fun rootCommunityPopup(){content.post{if(!isDestroyed && !DeviceProfile.complete(this) && DeviceProfile.step(this)==3)showCommunity()}}
+    private fun showCommunity(){
+        if(invite?.isShowing==true || isFinishing)return
+        val box=stack().apply{background=card(0xff151923.toInt(),28);setPadding(dp(22),dp(22),dp(22),dp(18))}
+        add(box,text("S23_HYPE",12f,accent,true),0)
+        add(box,text("Welcome to the community",26f,ink,true),8)
+        add(box,text("Join @s23_hype on Telegram for updates, new builds and feedback. Joining is optional.",14f,muted),10)
+        add(box,button("Open Telegram channel",true){WelcomeFlow.openChannel(this)},16)
+        add(box,button("Continue to iOSVolume"){
+            if(!VolumeHudService.isEnabled(this)||!VolumeHudService.isConnected()){
+                invite?.dismiss();DeviceProfile.back(this);renderSetup()
+            }else{
+                DeviceProfile.finish(this);invite?.dismiss();renderPage(0)
+            }
+        },8)
+        invite=AlertDialog.Builder(this).setView(box).setCancelable(false).create().also{it.show();it.window?.setBackgroundDrawableResource(android.R.color.transparent)}
+        if(AppMotion.enabled()){box.alpha=0f;box.scaleX=.94f;box.scaleY=.94f;box.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(280).setInterpolator(AppMotion.enterCurve).start()}
     }
     private fun renderPage(index:Int){
         try{renderPageContent(index)}catch(e:Exception){if(!dashboardReady)throw e else showRecovery(e)}
     }
     private fun renderPageContent(index:Int){
+        if(!DeviceProfile.complete(this)){renderSetup();return}
+        navigation.visibility=View.VISIBLE
+        navButtons.forEachIndexed{i,v->v.background=ripple(if(i==index)accent else 0xff171a21.toInt());v.setTextColor(if(i==index)Color.BLACK else ink)}
         page=index;blurSwitch=null;content.removeAllViews()
         when(index){
             0->{
-                val box=section("Your volume, your style","Rootless Lite  •  1.3.5")
+                val box=section("Your volume, your style","Rootless  •  1.3.6  /  Device Edition")
+                add(box,text(DeviceProfile.brand(this)+"  ·  "+DeviceProfile.version(this),18f,accent,true),10)
+                add(box,text("Actual device: "+android.os.Build.MODEL+" · "+DeviceProfile.detectedVersion+" · "+if(DeviceProfile.highRefresh(this))"High-refresh display" else "Standard refresh",12f,muted),6)
+                add(box,button("Reconfigure device"){DeviceProfile.restart(this);renderSetup()},8)
                 status=text("Checking Accessibility…",15f,ink,true);add(box,status,14)
                 blurStatus=text("",13f,muted);add(box,blurStatus,5)
                 add(box,button("Manage Accessibility",true){launch(Settings.ACTION_ACCESSIBILITY_SETTINGS)},14)
                 test=button("Test real volume HUD"){showHud()};add(box,test,8)
                 val blur=section("Live background blur","Android compositor effect, not a screenshot or a simulated glass texture.")
+                if(DeviceProfile.blurAvailable(this)){
                 blurSwitch=toggle(blur,"Native screen blur (experimental)",RootlessOptions.nativeBlur(this)){RootlessOptions.set(this,"nativeBlur",it);refresh()}
                 add(blur,button("Enable and test native blur",true){
                     RootlessOptions.set(this,"nativeBlur",true);refresh();showHud()
                 },8)
                 add(blur,text("Blurs the whole background while the HUD is visible. Some devices disable this effect. No capsule-only refraction.",13f,muted),6)
-                slider(blur,"Blur strength",8,48,RootlessOptions.blurRadius(this)," dp"){RootlessOptions.setBlurRadius(this,it)}
+                slider(blur,"Blur strength",8,DeviceProfile.maxBlur(this),RootlessOptions.blurRadius(this).coerceAtMost(DeviceProfile.maxBlur(this))," dp"){RootlessOptions.setBlurRadius(this,it)}
+                }else{
+                    add(blur,text("Unavailable on this device right now. Solid background is used; no fake live blur.",14f,muted),10)
+                    add(blur,button("Check again"){renderPage(0)},8)
+                }
                 val quick=section("Quick setup","Choose a layout, set colors and adjust motion.")
+                add(quick,button("Apply recommended device settings"){update(DeviceProfile.recommended(this,cfg));RootlessOptions.setBlurRadius(this,DeviceProfile.recommendedRadius(this));Toast.makeText(this,"Recommended motion and blur strength applied",Toast.LENGTH_SHORT).show();renderPage(0)},8)
                 add(quick,button("Customize volume bar"){renderPage(1)},8)
                 add(quick,button("Volume behavior"){renderPage(2)},8)
             }
@@ -186,7 +276,7 @@ class LiteSettingsActivity:Activity(){
                 add(motion,button("Test real HUD",true){showHud()},12)
             }
             2->{
-                val keys=section("Volume keys","Android audio policy remains authoritative.")
+                val keys=section("Volume keys",DeviceProfile.guidance(this))
                 toggle(keys,"Replace hardware volume keys",RootlessOptions.replaceKeys(this)){RootlessOptions.set(this,"replaceKeys",it)}
                 add(keys,text("Passive mode may show Android's stock panel as well.",13f,muted),4)
                 val behavior=section("Panel behavior")
@@ -199,7 +289,7 @@ class LiteSettingsActivity:Activity(){
                 add(behavior,button("System sound settings"){launch(Settings.ACTION_SOUND_SETTINGS)},10)
             }
             3->{
-                val about=section("iOSVolume Rootless Lite","Created by s23_hype  •  Android 13+")
+                val about=section("iOSVolume Rootless","Created by s23_hype  •  Android 13+")
                 add(about,text("No root, Shizuku, screenshots, screen-reading content or network permission. Native blur is handled by Android. Actual device support varies.",14f,muted),10)
                 add(about,button("Language"){UiText.choose(this)},10)
                 add(about,button("Telegram @s23_hype"){WelcomeFlow.openChannel(this)},8)
@@ -235,6 +325,6 @@ class LiteSettingsActivity:Activity(){
     }
     override fun onResume(){super.onResume();handler.removeCallbacks(poll);if(dashboardReady)poll.run()}
     override fun onPause(){handler.removeCallbacks(poll);super.onPause()}
-    override fun onDestroy(){handler.removeCallbacks(poll);super.onDestroy()}
+    override fun onDestroy(){handler.removeCallbacks(poll);invite?.dismiss();invite=null;super.onDestroy()}
     override fun onSaveInstanceState(out:Bundle){out.putInt("page",page);super.onSaveInstanceState(out)}
 }

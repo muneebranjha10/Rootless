@@ -25,8 +25,8 @@ for attempt in $(seq 1 8); do
   adb pull /sdcard/iosvolume-smoke.xml "$out/ui.xml" >/dev/null 2>&1 || continue
   adb logcat -d -s AndroidRuntime:E iOSVolumeLite:I > "$out/logcat.txt"
   if grep -Eq 'Dashboard failed|FATAL EXCEPTION' "$out/logcat.txt"; then exit 1; fi
-  if grep -q 'Your volume, your style' "$out/ui.xml" && grep -q "$pkg" "$out/ui.xml" && adb shell pidof "$pkg"; then
-    echo "Dashboard startup passed"
+  if grep -q 'Choose your phone brand' "$out/ui.xml" && grep -q 'Confirm brand' "$out/ui.xml" && grep -q "$pkg" "$out/ui.xml" && adb shell pidof "$pkg"; then
+    echo "Onboarding startup passed"
     exit 0
   fi
 done

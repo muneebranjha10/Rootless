@@ -38,3 +38,10 @@ ui=source('LiteSettingsActivity')
 assert 'window.insetsController?' not in ui
 assert ui.index('setContentView(root)') < ui.index('root.windowInsetsController?')
 assert 'Enable and test native blur' in ui
+
+profile=source("DeviceProfile")
+assert "Build.VERSION.SDK_INT" in profile and "isCrossWindowBlurEnabled" in profile
+assert "DeviceProfile.maxBlur(this)" in source("VolumeHudService")
+assert "Confirm brand" in ui and "Confirm Android version" in ui and "Continue to community" in ui
+assert "WelcomeFlow.openChannel(this)" in ui and "Continue to iOSVolume" in ui
+assert "VolumeHudService.isEnabled(c)&&VolumeHudService.isConnected()" in profile
