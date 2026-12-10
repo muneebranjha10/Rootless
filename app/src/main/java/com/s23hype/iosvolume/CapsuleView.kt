@@ -97,7 +97,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     }
     private val loc = IntArray(2)
     private val matrix = Matrix()
-    private var backgroundShader: BitmapShader? = null
+    private val backdropTransition=BackdropTransition(this)
+    private var backgroundShader: Shader? = null
     private var rawShader:BitmapShader?=null
     private var crop = Rect()
     private var scale = 1f
@@ -280,10 +281,12 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     private fun dp(v: Float) = v * d
     private fun lerp(a: Float,b: Float,t: Float) = a + (b-a)*t
     fun setBackdrop(bitmap: Bitmap?, rect: Rect, sampleScale: Float, sampleScaleY: Float,raw:Bitmap?=null) {
+        val sameBounds=crop==rect
+        if(!sameBounds)backdropTransition.clear()
         frame = bitmap; crop = Rect(rect); scale = sampleScale; scaleY = sampleScaleY
         blurScaleX=bitmap?.let{it.width.toFloat()/rect.width().coerceAtLeast(1)} ?: sampleScale
         blurScaleY=bitmap?.let{it.height.toFloat()/rect.height().coerceAtLeast(1)} ?: sampleScaleY
-        backgroundShader = bitmap?.let{BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setFilterMode(BitmapShader.FILTER_MODE_LINEAR) }}
+        backgroundShader = backdropTransition.update(bitmap,!previewBackdrop && sameBounds && raw===bitmap && RootlessOptions.smoothBlur(context))
         rawShader=raw?.let{BitmapShader(it,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply{setFilterMode(BitmapShader.FILTER_MODE_LINEAR)}}
         backdropDirty = true
         invalidate()
@@ -310,7 +313,7 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
         landscapeGlass.configure(settings)
         palette=settings;rightSide = settings.right; cyan = settings.cyan; motionStyle=settings.motion; materialTheme=settings.sliderTheme;heavyGlass=settings.glassStrength==1;liquidBlur=settings.liquidBlur && settings.blurRadiusDp>0;liquidMaterial.configure(settings);edgeGlow.configure(settings);backdropDirty=true;invalidate()
     }
-    fun clearBackdrop() { frame = null; backgroundShader = null; rawShader=null; backdropDirty = true; invalidate() }
+    fun clearBackdrop() { backdropTransition.clear();frame = null; backgroundShader = null; rawShader=null; backdropDirty = true; invalidate() }
     fun markHandedOff() { handedOff = true }
     fun open(startCompact: Boolean = false) {
         cancelGesture()

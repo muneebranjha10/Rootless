@@ -139,7 +139,8 @@ internal class GlassMixerView(
     private val loc=IntArray(2)
     private val matrix=Matrix()
     private var backdrop:BitmapShader?=null
-    private var blurredBackdrop:BitmapShader?=null
+    private val backdropTransition=BackdropTransition(this)
+    private var blurredBackdrop:Shader?=null
     private var transformScale=1f
     private var transformPivotX=0f
     private var transformPivotY=0f
@@ -214,7 +215,7 @@ internal class GlassMixerView(
     var onMixerAdjust:((Int,Float)->Unit)?=null
     var onMixerAdjustFinished:(()->Unit)?=null
     fun notifyWorkerInert(stream:Int){refreshLevels(true)}
-    fun clearBackdrop(){backdrop=null;blurredBackdrop=null;shaderDirty=true;invalidate()}
+    fun clearBackdrop(){backdropTransition.clear();backdrop=null;blurredBackdrop=null;shaderDirty=true;invalidate()}
     private var appEnabled=appSettings.showMixerTabs
     private var returning=false
     private var returnPageBlend=0f
@@ -317,7 +318,9 @@ internal class GlassMixerView(
     fun setBackdrop(bitmap:Bitmap,rect:Rect,x:Float,y:Float,blurred:Bitmap?=null) {
         if(disposed) return
         backdrop=BitmapShader(bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply { setFilterMode(BitmapShader.FILTER_MODE_LINEAR) }
-        blurredBackdrop=blurred?.let{BitmapShader(it,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply{setFilterMode(BitmapShader.FILTER_MODE_LINEAR)}}
+        val sameBounds=crop==rect
+        if(!sameBounds)backdropTransition.clear()
+        blurredBackdrop=backdropTransition.update(blurred,sameBounds && blurred===bitmap && RootlessOptions.smoothBlur(context))
         crop.set(rect); sx=x; sy=y
         blurSx=blurred?.let{it.width.toFloat()/rect.width().coerceAtLeast(1)} ?: x
         blurSy=blurred?.let{it.height.toFloat()/rect.height().coerceAtLeast(1)} ?: y
@@ -348,7 +351,7 @@ internal class GlassMixerView(
     }
     fun dispose() {
         disposed=true;appPage.dispose();pageAnimator?.cancel(); animator?.removeAllListeners(); animator?.cancel(); animator=null
-        removeCallbacks(levelStep); removeCallbacks(modeStep); levelAnimating=false; modeAnimating=false; backdrop=null;blurredBackdrop=null
+        removeCallbacks(levelStep); removeCallbacks(modeStep); levelAnimating=false; modeAnimating=false; backdropTransition.clear();backdrop=null;blurredBackdrop=null
     }
     private fun calculateLayout() {
         if(horizontalBar){calculateHorizontalLayout();return}

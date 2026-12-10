@@ -1,6 +1,9 @@
-# iOSVolume Rootless GPU Blur Edition — 1.3.8
+# iOSVolume Rootless Performance Beta — 1.3.9
 
 A smaller Android 13+ accessibility volume overlay by s23_hype. No root, Shizuku, LSPosed, screen capture or network permission.
+
+## 1.3.9 performance beta
+Optional display-paced GPU crossfade between compatible captured frames; raw capture interval remains 340 ms. This is temporal smoothing, not motion interpolation or new background frames. Stable small bitmap ownership prevents ImageReader buffer reuse during drawing; worker processing adapts its pixel budget, and UI status reports measured capture FPS and processing time. Existing spring animations, native compositor blur, and window capture remain. No new privileged capture backend or Shizuku dependency. Test on real devices before public release.
 
 ## 1.3.8 GPU window blur
 Removed MediaProjection and its foreground service. Optional Android 14+ Accessibility window capture is limited to about 3 updates/sec by Android; no full-display capture or node-tree reading. Uses the GPU blur stage adapted from drdisagree's GlassLayer 1.4.0 (GPL-3.0), with a CPU fallback. Captures only while the HUD is visible and unlocked, with explicit opt-in, and clears invalid frames. Protected windows remain protected. Native compositor blur remains optional. No claim of high-FPS or identical rooted glass. Original setup text reveals retained.

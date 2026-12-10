@@ -54,3 +54,9 @@ assert not list(root.rglob("LiveBlurCaptureService.kt"))
 assert "FOREGROUND_SERVICE_MEDIA_PROJECTION" not in (root/"AndroidManifest.xml").read_text()
 assert "HardwareRenderer" in source("WindowGpuBlur")
 assert "Allow live window blur?" in ui
+
+assert "340L" in source("RootlessBackdrop")
+assert "real capture FPS" in source("RootlessBackdrop")
+assert "RuntimeShader" in source("BackdropTransition")
+assert "Smooth blur transitions" in ui
+assert "bitmap.copy(Bitmap.Config.ARGB_8888,false)" in source("WindowGpuBlur")

@@ -34,6 +34,27 @@ internal class RootlessBackdrop(
     private var lastWindowId=-1
     private var lastBounds=Rect()
     private var lastRequestAt=0L
+    private var lastPublishedAt=0L
+    private var averagePeriod=0.0
+    private var publishedCount=0
+    private var pixelBudget=90000.0
+    private fun resetMeter(){lastPublishedAt=0L;averagePeriod=0.0;publishedCount=0}
+    private fun recordFrame(gpuUsed:Boolean,processingMs:Long){
+        val now=SystemClock.uptimeMillis()
+        if(lastPublishedAt>0){
+            val dt=(now-lastPublishedAt).toDouble().coerceAtLeast(1.0)
+            averagePeriod=if(averagePeriod==0.0)dt else averagePeriod*.7+dt*.3
+        }
+        lastPublishedAt=now;publishedCount++
+        val fps=if(averagePeriod>0)String.format(java.util.Locale.US,"%.1f",1000.0/averagePeriod)else "measuring"
+        status=(if(gpuUsed)"GPU" else "CPU")+" · "+fps+" real capture FPS · "+processingMs+" ms processing"
+        android.util.Log.d("iOSVolumeBlur",status+" · frames "+publishedCount)
+        pixelBudget=when{
+            processingMs>100L->(pixelBudget*.8).coerceAtLeast(36000.0)
+            processingMs<45L->(pixelBudget*1.1).coerceAtMost(90000.0)
+            else->pixelBudget
+        }
+    }
     private val tick=Runnable{capture()}
     fun configure(){
         if(closed)return
@@ -45,7 +66,7 @@ internal class RootlessBackdrop(
     }
     fun start(){
         if(closed || running || !RootlessOptions.capture(service) || !visible())return
-        running=true;generation++;main.post(tick)
+        running=true;generation++;resetMeter();main.post(tick)
     }
     fun pause(){running=false;generation++;main.removeCallbacks(tick)}
     fun windowChanged(){if(running && window()?.id!=lastWindowId){generation++;lastWindowId=-1;lastBounds.setEmpty();clear()}}
@@ -68,6 +89,7 @@ internal class RootlessBackdrop(
         if(bounds.width()<=1 || bounds.height()<=1){stop();if(visible() && RootlessOptions.capture(service)){running=true;next()};return}
         if(lastWindowId!=id || lastBounds!=bounds){clear();lastWindowId=id;lastBounds.set(bounds)}
         val epoch=generation
+        val budget=pixelBudget
         val radius=RootlessOptions.blurRadius(service).coerceAtMost(DeviceProfile.maxBlur(service)).toFloat()*service.resources.displayMetrics.density
         busy=true;lastRequestAt=SystemClock.uptimeMillis()
         try{
@@ -85,10 +107,11 @@ internal class RootlessBackdrop(
                         hardware?.recycle();busy=false;if(running)next();return
                     }
                     try{worker.execute{
+                        val processingStart=SystemClock.uptimeMillis()
                         var blurred:Bitmap?=null
                         var usedGpu=false
                         try{
-                            val bf=sqrt(90000.0/(hardware.width.toDouble()*hardware.height)).coerceAtMost(1.0)
+                            val bf=sqrt(budget/(hardware.width.toDouble()*hardware.height)).coerceAtMost(1.0)
                             val small=Bitmap.createScaledBitmap(hardware,(hardware.width*bf).toInt().coerceAtLeast(2),(hardware.height*bf).toInt().coerceAtLeast(2),true)
                             try{
                                 val r=(radius*small.width/bounds.width()).coerceAtLeast(1f)
@@ -99,10 +122,11 @@ internal class RootlessBackdrop(
                         }catch(_:Exception){}
                         finally{hardware.recycle()}
                         val result=blurred
+                        val processingMs=SystemClock.uptimeMillis()-processingStart
                         main.post{
                             busy=false
                             if(result!=null&&epoch==generation&&running&&visible()&&RootlessOptions.capture(service)&&window()?.id==id){
-                                status=if(usedGpu)"GPU window blur · ~3 FPS limit" else "CPU window blur · ~3 FPS limit"
+                                recordFrame(usedGpu,processingMs)
                                 publish(result,result,bounds,result.width.toFloat()/bounds.width(),result.height.toFloat()/bounds.height())
                             }else{
                                 result?.recycle()

@@ -14,7 +14,6 @@ import android.media.ImageReader
  */
 internal class WindowGpuBlur {
     private val node=RenderNode("RootlessWindowBlur")
-    private val images=ArrayDeque<Image>()
     private var renderer:HardwareRenderer?=null
     private var reader:ImageReader?=null
     private var w=0
@@ -30,13 +29,14 @@ internal class WindowGpuBlur {
             val active=renderer?:return null
             active.createRenderRequest().setWaitForPresent(true).syncAndDraw()
             val image=reader?.acquireLatestImage()?:return null
-            val buffer=image.hardwareBuffer
-            if(buffer==null){image.close();return null}
-            val bitmap=try{Bitmap.wrapHardwareBuffer(buffer,ColorSpace.get(ColorSpace.Named.SRGB))}finally{buffer.close()}
-            if(bitmap==null){image.close();return null}
-            images.addLast(image)
-            while(images.size>3)images.removeFirst().close()
-            bitmap
+            // Own a stable, small frame before the ImageReader buffer can be reused.
+            // A GPU-to-CPU copy at the reduced resolution prevents flicker and stale texture reads.
+            try{
+                val buffer=image.hardwareBuffer?:return null
+                val bitmap=try{Bitmap.wrapHardwareBuffer(buffer,ColorSpace.get(ColorSpace.Named.SRGB))}finally{buffer.close()}
+                    ?:return null
+                try{bitmap.copy(Bitmap.Config.ARGB_8888,false)}finally{bitmap.recycle()}
+            }finally{image.close()}
         }catch(e:Exception){release();null}
     }
     private fun ensure(width:Int,height:Int){
@@ -50,7 +50,6 @@ internal class WindowGpuBlur {
         w=width;h=height
     }
     fun release(){
-        images.forEach{runCatching{it.close()}};images.clear()
         runCatching{renderer?.destroy()};renderer=null
         runCatching{reader?.close()};reader=null
         runCatching{node.discardDisplayList()};w=0;h=0;radius=Float.NaN
