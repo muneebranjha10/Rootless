@@ -92,7 +92,7 @@ internal class RootlessBackdrop(
             active.type!=AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY&&
             active.type!=AccessibilityWindowInfo.TYPE_INPUT_METHOD)return@runCatching null
         val top=apps.maxByOrNull{it.layer}
-        apps.firstOrNull{it.isActive} ?: apps.firstOrNull{it.isFocused&&it.id==top?.id} ?: top
+        apps.firstOrNull{it.isActive} ?: apps.firstOrNull{it.isFocused&&it.id==top?.id} ?: top?.takeIf{active!=null || it.id==lastWindowId}
     }.getOrNull()
     private fun capture(){
         if(closed || !running || !visible() || !RootlessOptions.capture(service)){stop();return}

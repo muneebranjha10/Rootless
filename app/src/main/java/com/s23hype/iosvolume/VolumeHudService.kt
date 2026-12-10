@@ -841,7 +841,7 @@ private fun runDragApply() {
         val root=container ?: return
         val xy=IntArray(2);view.getLocationOnScreen(xy)
         val fraction=currentFraction()
-        if(cap!=null){
+        if(cap!=null && settings.horizontalBar){
             val origin=cap.restingShape(fraction,rect.width(),rect.height())
             origin.offset((rect.left-xy[0]).toFloat(),(rect.top-xy[1]).toFloat())
             view.setOrigin(origin,fraction)
