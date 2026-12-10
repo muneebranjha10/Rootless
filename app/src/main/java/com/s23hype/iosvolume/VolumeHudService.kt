@@ -49,12 +49,13 @@ class VolumeHudService : AccessibilityService() {
 
         @Volatile private var activeService:VolumeHudService?=null
         fun isConnected():Boolean=activeService!=null
+        fun nativeBlurRequestedNow():Boolean=activeService?.nativeBlurActive==true
         fun testHud(onResult:((Boolean)->Unit)?=null):Boolean {
             val svc=activeService ?: return false
             svc.main.post{
                 val ok=runCatching{
                     if(activeService!==svc)false
-                    else if(svc.shown){svc.scheduleDismiss();svc.container?.visibility==View.VISIBLE}
+                    else if(svc.shown){svc.syncNativeBlur();svc.scheduleDismiss();svc.container?.visibility==View.VISIBLE}
                     else {svc.show(null);svc.shown && svc.container?.visibility==View.VISIBLE}
                 }.getOrDefault(false)
                 onResult?.invoke(ok)
@@ -87,7 +88,7 @@ class VolumeHudService : AccessibilityService() {
 
     private var settings = VolumeSettings().rootlessLite()
     private var appliedSettings: VolumeSettings? = null
-    private var nativeBlurActive=false
+    @Volatile private var nativeBlurActive=false
     private val blurAvailability=java.util.function.Consumer<Boolean>{main.post{if(activeService===this)syncNativeBlur()}}
     private fun renderSettings()=if(nativeBlurActive)settings.copy(theme=0,volumeTheme=0,mixerTheme=0)else settings
     private fun syncNativeBlur(){

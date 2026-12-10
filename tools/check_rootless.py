@@ -32,3 +32,9 @@ assert "shizuku" not in Path("app/build.gradle.kts").read_text().lower()
 print("Lite capture-free compatibility checks passed.")
 # Preserve original renderer and motion source, excluding the intentional opaque fallback.
 exec(compile(Path("tools/check_rooted_parity.py").read_text(),"tools/check_rooted_parity.py","exec"))
+
+# Regression: don't access PhoneWindow.insetsController before decor installation.
+ui=source('LiteSettingsActivity')
+assert 'window.insetsController?' not in ui
+assert ui.index('setContentView(root)') < ui.index('root.windowInsetsController?')
+assert 'Enable and test native blur' in ui

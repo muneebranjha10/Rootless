@@ -27,6 +27,7 @@ class LiteSettingsActivity:Activity(){
     private lateinit var status:TextView
     private lateinit var blurStatus:TextView
     private lateinit var test:Button
+    private var blurSwitch:Switch?=null
     private var cfg=VolumeSettings()
     private var page=0
     private val handler=Handler(Looper.getMainLooper())
@@ -98,7 +99,13 @@ class LiteSettingsActivity:Activity(){
         status.text=if(connected)"●  Accessibility connected" else if(enabled)"◌  Connecting to Android" else "○  Accessibility off"
         status.setTextColor(if(connected)0xff8ce6b2.toInt()else 0xffffcf86.toInt())
         val supported=runCatching{windowManager.isCrossWindowBlurEnabled}.getOrDefault(false)
-        blurStatus.text=when{!supported->"System blur unavailable · solid fallback";!RootlessOptions.nativeBlur(this)->"System blur available · switched off";else->"System blur requested · test on your device"}
+        blurStatus.text=when{
+            !RootlessOptions.nativeBlur(this)->if(supported)"System blur available · switched off" else "System blur unavailable · solid fallback"
+            !supported->"Android reports blur unavailable · solid fallback"
+            VolumeHudService.nativeBlurRequestedNow()->"Blur request accepted · visual result depends on Android"
+            else->"Native blur enabled · press a volume key or test it"
+        }
+        blurSwitch?.let{if(it.isChecked!=RootlessOptions.nativeBlur(this))it.isChecked=RootlessOptions.nativeBlur(this)}
         blurStatus.setTextColor(if(supported)accent else muted)
         if(::test.isInitialized)test.isEnabled=connected
     }
@@ -113,7 +120,6 @@ class LiteSettingsActivity:Activity(){
     }
     private fun buildDashboard(state:Bundle?){
         window.statusBarColor=Color.BLACK;window.navigationBarColor=Color.BLACK
-        window.insetsController?.setSystemBarsAppearance(0,android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
         val root=stack().apply{setBackgroundColor(Color.BLACK)}
         root.setOnApplyWindowInsetsListener{v,i->val b=i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout());v.setPadding(b.left,b.top,b.right,b.bottom);i}
         val top=stack().apply{setPadding(dp(22),dp(12),dp(22),dp(6))}
@@ -128,22 +134,32 @@ class LiteSettingsActivity:Activity(){
             nav.addView(button(label){renderPage(i)}.apply{textSize=12f;setPadding(dp(2),0,dp(2),0)},LinearLayout.LayoutParams(0,dp(48),1f).apply{marginEnd=dp(4)})
         }
         root.addView(nav,LinearLayout.LayoutParams(-1,-2));setContentView(root);root.requestApplyInsets()
+        // DecorView is installed by setContentView; query insets only after attachment.
+        root.post{
+            if(!isDestroyed)runCatching{
+                root.windowInsetsController?.setSystemBarsAppearance(0,
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+            }.onFailure{android.util.Log.w("iOSVolumeLite","Optional system bar styling unavailable",it)}
+        }
         renderPage(state?.getInt("page")?.coerceIn(0,3)?:0)
     }
     private fun renderPage(index:Int){
         try{renderPageContent(index)}catch(e:Exception){if(!dashboardReady)throw e else showRecovery(e)}
     }
     private fun renderPageContent(index:Int){
-        page=index;content.removeAllViews()
+        page=index;blurSwitch=null;content.removeAllViews()
         when(index){
             0->{
-                val box=section("Your volume, your style","Rootless Lite  •  1.3.4")
+                val box=section("Your volume, your style","Rootless Lite  •  1.3.5")
                 status=text("Checking Accessibility…",15f,ink,true);add(box,status,14)
                 blurStatus=text("",13f,muted);add(box,blurStatus,5)
                 add(box,button("Manage Accessibility",true){launch(Settings.ACTION_ACCESSIBILITY_SETTINGS)},14)
                 test=button("Test real volume HUD"){showHud()};add(box,test,8)
                 val blur=section("Live background blur","Android compositor effect, not a screenshot or a simulated glass texture.")
-                toggle(blur,"Native screen blur (experimental)",RootlessOptions.nativeBlur(this)){RootlessOptions.set(this,"nativeBlur",it);refresh()}
+                blurSwitch=toggle(blur,"Native screen blur (experimental)",RootlessOptions.nativeBlur(this)){RootlessOptions.set(this,"nativeBlur",it);refresh()}
+                add(blur,button("Enable and test native blur",true){
+                    RootlessOptions.set(this,"nativeBlur",true);refresh();showHud()
+                },8)
                 add(blur,text("Blurs the whole background while the HUD is visible. Some devices disable this effect. No capsule-only refraction.",13f,muted),6)
                 slider(blur,"Blur strength",8,48,RootlessOptions.blurRadius(this)," dp"){RootlessOptions.setBlurRadius(this,it)}
                 val quick=section("Quick setup","Choose a layout, set colors and adjust motion.")
@@ -199,11 +215,10 @@ class LiteSettingsActivity:Activity(){
         dashboardReady=false
         handler.removeCallbacks(poll)
         android.util.Log.e("iOSVolumeLite","Dashboard failed",error)
-        // Do not wipe user preferences. Keep the native blur opt-in disabled for recovery.
-        runCatching{RootlessOptions.set(this,"nativeBlur",false)}
+        // UI initialization errors must not change audio or blur preferences.
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(40),dp(24),dp(24));setBackgroundColor(Color.BLACK)}
         panel.addView(TextView(this).apply{text="iOSVolume recovery";textSize=24f;setTextColor(Color.WHITE)})
-        panel.addView(TextView(this).apply{text="The dashboard encountered a device-specific error. Your saved settings are retained. Native blur was disabled for safety.\n"+error.javaClass.simpleName;setTextColor(Color.WHITE);setPadding(0,dp(12),0,dp(12))})
+        panel.addView(TextView(this).apply{text="The dashboard encountered a device-specific error. Your saved settings, including blur, are retained.\n"+error.javaClass.simpleName;setTextColor(Color.WHITE);setPadding(0,dp(12),0,dp(12))})
         panel.addView(Button(this).apply{text="Open classic settings";setOnClickListener{startActivity(Intent(this@LiteSettingsActivity,MainActivity::class.java))}})
         panel.addView(Button(this).apply{text="Accessibility settings";setOnClickListener{launch(Settings.ACTION_ACCESSIBILITY_SETTINGS)}})
         panel.addView(Button(this).apply{text="Test volume HUD";setOnClickListener{showHud()}})
