@@ -33,6 +33,7 @@ class LiteSettingsActivity:Activity(){
     private lateinit var blurStatus:TextView
     private lateinit var test:Button
     private var blurSwitch:Switch?=null
+    private var captureStatus:TextView?=null
     private var cfg=VolumeSettings()
     private var page=0
     private val handler=Handler(Looper.getMainLooper())
@@ -123,6 +124,7 @@ class LiteSettingsActivity:Activity(){
         }
         blurSwitch?.let{if(it.isChecked!=RootlessOptions.nativeBlur(this))it.isChecked=RootlessOptions.nativeBlur(this)}
         blurStatus.setTextColor(if(supported)accent else muted)
+        captureStatus?.text="Session: "+LiveBlurCaptureService.status
         if(::test.isInitialized)test.isEnabled=connected
     }
     private fun launch(action:String){runCatching{startActivity(Intent(action))}.onFailure{Toast.makeText(this,"Settings unavailable",Toast.LENGTH_SHORT).show()}}
@@ -131,7 +133,7 @@ class LiteSettingsActivity:Activity(){
         if(!VolumeHudService.isConnected()){launch(Settings.ACTION_ACCESSIBILITY_SETTINGS);return}
         if(LiveBlurCaptureService.running()){Toast.makeText(this,"Stop the current session first",Toast.LENGTH_SHORT).show();return}
         runCatching{
-            val manager=getSystemService(android.media.projection.MediaProjectionManager::class.java)
+            val manager=requireNotNull(getSystemService(android.media.projection.MediaProjectionManager::class.java))
             startActivityForResult(manager.createScreenCaptureIntent(),902)
         }.onFailure{Toast.makeText(this,"Screen sharing unavailable",Toast.LENGTH_SHORT).show()}
     }
@@ -250,7 +252,7 @@ class LiteSettingsActivity:Activity(){
         if(!DeviceProfile.complete(this)){renderSetup();return}
         navigation.visibility=View.VISIBLE
         navButtons.forEachIndexed{i,v->v.background=ripple(if(i==index)accent else 0xff171a21.toInt());v.setTextColor(if(i==index)Color.BLACK else ink)}
-        page=index;blurSwitch=null;content.removeAllViews()
+        page=index;blurSwitch=null;captureStatus=null;content.removeAllViews()
         when(index){
             0->{
                 val box=section("Your volume, your style","Rootless  •  1.3.7  /  Live Blur Edition")
@@ -278,7 +280,7 @@ class LiteSettingsActivity:Activity(){
                     add(capture,text("Choose ONE app in Android's screen-sharing dialog, not the entire screen. Use a full-screen app. Full-display-sized or incompatible sources are rejected to prevent feedback. Stop sharing anytime; no images are saved or uploaded.",13f,muted),8)
                     add(capture,button("Start live app blur",true){requestProjection()},12)
                     add(capture,button("Stop live app blur"){LiveBlurCaptureService.stop(this);Toast.makeText(this,"Screen sharing stopped",Toast.LENGTH_SHORT).show()},8)
-                    add(capture,text("Session: "+LiveBlurCaptureService.status,13f,accent),8)
+                    captureStatus=text("Session: "+LiveBlurCaptureService.status,13f,accent);add(capture,captureStatus!!,8)
                     slider(capture,"Live app blur strength",8,DeviceProfile.maxBlur(this),RootlessOptions.blurRadius(this).coerceAtMost(DeviceProfile.maxBlur(this))," dp"){RootlessOptions.setBlurRadius(this,it)}
                 }
                 val quick=section("Quick setup","Choose a layout, set colors and adjust motion.")

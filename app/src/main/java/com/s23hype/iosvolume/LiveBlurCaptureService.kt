@@ -49,9 +49,9 @@ class LiveBlurCaptureService:Service(){
             // Full-display sharing includes our overlay and can create feedback.
             // Reject indistinguishable full-display-sized sources conservatively.
             if(width>=screenW && height>=screenH){
-                status="Choose one app, not the entire screen";stopSelf()
+                contentVisible=false;status="Choose one app, not the entire screen";stopSelf()
             }else if(width<screenW*.90f || height<screenH*.78f || width>screenW || height>screenH){
-                status="Use a full-screen app in the same orientation";stopSelf()
+                contentVisible=false;status="Use a full-screen app in the same orientation";stopSelf()
             }else status="Selected app ready · show volume HUD"
         }
         override fun onCapturedContentVisibilityChanged(isVisible:Boolean){
@@ -71,21 +71,21 @@ class LiveBlurCaptureService:Service(){
         val data=intent.getParcelableExtra(DATA,Intent::class.java)
         if(data==null){stopSelf();return START_NOT_STICKY}
         try{
-            val nm=getSystemService(NotificationManager::class.java)
+            val nm=requireNotNull(getSystemService(NotificationManager::class.java))
             nm.createNotificationChannel(NotificationChannel("live_blur","Live blur screen sharing",NotificationManager.IMPORTANCE_LOW))
             val stop=PendingIntent.getService(this,51,Intent(this,LiveBlurCaptureService::class.java).setAction(STOP),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val notification=Notification.Builder(this,"live_blur").setSmallIcon(android.R.drawable.ic_menu_view)
                 .setContentTitle("iOSVolume live blur").setContentText("Selected app sharing · tap Stop to end")
                 .setOngoing(true).addAction(Notification.Action.Builder(null,"Stop",stop).build()).build()
             startForeground(502,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-            val bounds=getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
+            val bounds=requireNotNull(getSystemService(WindowManager::class.java)).maximumWindowMetrics.bounds
             screenW=bounds.width();screenH=bounds.height()
             val ratio=(240f/min(screenW,screenH)).coerceAtMost(1f)
             imageW=(screenW*ratio).roundToInt().coerceAtLeast(2)
             imageH=(screenH*ratio).roundToInt().coerceAtLeast(2)
             thread=HandlerThread("LiveBlurPixels").apply{start()}
             worker=Handler(thread!!.looper)
-            val mp=getSystemService(MediaProjectionManager::class.java).getMediaProjection(intent.getIntExtra(RESULT,Activity.RESULT_CANCELED),data)
+            val mp=requireNotNull(getSystemService(MediaProjectionManager::class.java)).getMediaProjection(intent.getIntExtra(RESULT,Activity.RESULT_CANCELED),data)
                 ?: error("Screen sharing unavailable")
             projection=mp;mp.registerCallback(callback,main)
             val ir=ImageReader.newInstance(imageW,imageH,PixelFormat.RGBA_8888,3)
@@ -107,10 +107,16 @@ class LiveBlurCaptureService:Service(){
             lastFrame=now
             try{
                 val plane=it.planes[0]
-                val stride=plane.rowStride/plane.pixelStride
-                val raw=Bitmap.createBitmap(stride,imageH,Bitmap.Config.ARGB_8888)
+                val rowBytes=imageW*4
+                require(plane.pixelStride==4 && plane.rowStride>=rowBytes)
+                val packed=java.nio.ByteBuffer.allocate(rowBytes*imageH)
+                val input=plane.buffer.duplicate()
+                val row=ByteArray(rowBytes)
+                for(y in 0 until imageH){input.position(y*plane.rowStride);input.get(row);packed.put(row)}
+                packed.flip()
+                val raw=Bitmap.createBitmap(imageW,imageH,Bitmap.Config.ARGB_8888)
                 try{
-                    raw.copyPixelsFromBuffer(plane.buffer)
+                    raw.copyPixelsFromBuffer(packed)
                     val fit=min(imageW.toFloat()/cw,imageH.toFloat()/ch)
                     val w=(cw*fit).roundToInt().coerceIn(2,imageW)
                     val h=(ch*fit).roundToInt().coerceIn(2,imageH)
