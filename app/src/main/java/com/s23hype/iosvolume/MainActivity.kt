@@ -164,7 +164,6 @@ class MainActivity : Activity() {
     private val pageGroups=linkedMapOf<Int,MutableList<View>>()
     private var currentPage=0
     private val pageNames=listOf("Overview","Appearance","Colors & lighting","Layout & motion","Volume controls","About","Animation studio","Extra features","Rootless setup")
-    private lateinit var shizukuStatus:TextView
     private lateinit var setupStatus:TextView
     private lateinit var setupHint:TextView
     private lateinit var setupTest:Button
@@ -172,7 +171,6 @@ class MainActivity : Activity() {
     private val setupHandler=android.os.Handler(android.os.Looper.getMainLooper())
     private val setupPoll=object:Runnable{override fun run(){refreshSetup();setupHandler.postDelayed(this,800L)}}
     private fun refreshSetup(){
-        if(::shizukuStatus.isInitialized)shizukuStatus.text=ShizukuAudio.status(this)
         if(!::setupStatus.isInitialized)return
         val enabled=VolumeHudService.isEnabled(this)
         val connected=enabled && VolumeHudService.isConnected()
@@ -204,9 +202,10 @@ class MainActivity : Activity() {
     private fun tr(s:String)=UiText.tr(this,s)
     private fun dp(v:Int)=(v*resources.displayMetrics.density+.5f).toInt()
     private fun update(next:VolumeSettings,animate:Boolean=true){
-        if(next==settings)return
-        val changedTheme=next.theme!=settings.theme
-        settings=next
+        val limited=next.rootlessLite()
+        if(limited==settings)return
+        val changedTheme=limited.theme!=settings.theme
+        settings=limited
         if(animate){saveHandler.removeCallbacks(saveLatest);saveLatest.run()}
         else if(!savePending){savePending=true;saveHandler.postDelayed(saveLatest,70L)}
         render(animate)
@@ -471,7 +470,7 @@ class MainActivity : Activity() {
     }
     private fun showPage(page:Int,animate:Boolean){
         if(exiting || isDestroyed)return
-        val target=page.coerceIn(0,pageNames.lastIndex)
+        val target=if(page in listOf(0,2,3,4,5,8))page else 0
         if(pendingPage==target)return
         val token=++navigationSerial
         pendingPage=null
@@ -542,7 +541,7 @@ class MainActivity : Activity() {
             overrideActivityTransition(OVERRIDE_TRANSITION_OPEN,R.anim.glass_activity_enter,R.anim.glass_activity_under)
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE,R.anim.glass_activity_reveal,R.anim.glass_activity_exit)
         }
-        settings=VolumeSettings.local(this);themeBlend=settings.theme.toFloat()
+        settings=VolumeSettings.local(this).rootlessLite();themeBlend=settings.theme.toFloat()
         window.statusBarColor=Color.TRANSPARENT;window.navigationBarColor=Color.TRANSPARENT
         window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
         window.decorView.systemUiVisibility=0
@@ -580,13 +579,13 @@ class MainActivity : Activity() {
         header.addView(GlassHero(this),LinearLayout.LayoutParams(-1,dp(164)))
         header.addView(text("iOSVolume",34f,Color.WHITE,true).apply{gravity=Gravity.CENTER;letterSpacing=-.045f},LinearLayout.LayoutParams(-1,-2))
         header.addView(text("Make it yours",15f,0xffc7c7d0.toInt()).apply{gravity=Gravity.CENTER;setPadding(0,dp(6),0,0)})
-        header.addView(text("1.3.1  ·  s23_hype",12f,0xffb5c8e8.toInt()).apply{gravity=Gravity.CENTER;setPadding(dp(14),dp(6),dp(14),dp(6));background=AmoledGlass.card(context,20f)},LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(14)})
+        header.addView(text("1.3.2 Lite  ·  s23_hype",12f,0xffb5c8e8.toInt()).apply{gravity=Gravity.CENTER;setPadding(dp(14),dp(6),dp(14),dp(6));background=AmoledGlass.card(context,20f)},LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(14)})
         body.addView(header,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         hero=header
         menu=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         body.addView(menu,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(17)})
         val entries=listOf(Triple("Appearance","Glass, blur and refraction","◈"),Triple("Colors & lighting","Fill, icons and edge glow","◉"),Triple("Layout & motion","Position, preview and animation","≋"),Triple("Volume controls","Mixer, calls and sound modes","☷"),Triple("About","Privacy information","ⓘ"),Triple("Animation studio","Advanced spring and motion controls","↝"),Triple("Extra features","Gestures, speaker animations and battery options","✦"))
-        listOf(2,0,6,3,1,5,4).forEach{i->val item=entries[i];menu.addView(menuRow(item.first,item.second,item.third,i+1),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(11)})}
+        listOf(2,3,1,4).forEach{i->val item=entries[i];menu.addView(menuRow(item.first,item.second,item.third,i+1),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(11)})}
         menu.addView(menuRow("Rootless setup","Enable, test and troubleshoot","⚙",8),0,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(11)})
         menu.addView(action("Start here: choose your volume bar"){
             showPage(3,true)
@@ -744,7 +743,7 @@ class MainActivity : Activity() {
         batteryGlass=Switch(this).apply{text=tr("Battery-friendly glass");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(batteryGlass=checked))}}
         listOf(keepFull,showPercent,stepHaptics,batteryGlass).forEach{behavior.addView(it,LinearLayout.LayoutParams(-1,dp(52)))}
         standardBehaviorRows.addAll(listOf(startup,keepFull,showPercent))
-        behavior.addView(text("Reduces backdrop sampling, not display refresh.",12f,0xffaab7ca.toInt()))
+
         behavior.addView(text("Panel visibility time",13f,0xffc7d1df.toInt()),LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
         hudDuration=GlassChoice(this,listOf("Default","3 seconds","5 seconds")){update(settings.copy(hudDuration=it))}
         behavior.addView(hudDuration,LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
@@ -915,46 +914,43 @@ class MainActivity : Activity() {
             refreshSetup()
         }
         test.addView(setupTest,LinearLayout.LayoutParams(-1,dp(50)))
-        val shizuku=section("3 · Shizuku (optional)")
-        shizukuStatus=text("Checking Shizuku…",15f,Color.WHITE,true)
-        shizuku.addView(shizukuStatus)
-        shizuku.addView(action("Authorize Shizuku"){Toast.makeText(this,ShizukuAudio.request(this),Toast.LENGTH_LONG).show();refreshSetup()},LinearLayout.LayoutParams(-1,dp(50)))
-        shizuku.addView(Switch(this).apply{text="Experimental Shizuku media slider";setTextColor(Color.WHITE);isChecked=RootlessOptions.shizukuAudio(this@MainActivity);setOnCheckedChangeListener{_,v->RootlessOptions.set(this@MainActivity,"shizukuAudio",v);refreshSetup()}},LinearLayout.LayoutParams(-1,dp(52)))
-        shizuku.addView(text("Optional direct media volume targets via ADB shell. Other streams and hardware keys use Android audio. When disconnected, Accessibility remains available. Does not increase capture FPS.",12f,0xffaab7ca.toInt()))
-        shizuku.addView(text("Device: "+android.os.Build.MANUFACTURER+" "+android.os.Build.MODEL+" · Android "+android.os.Build.VERSION.RELEASE,12f,0xffaab7ca.toInt()))
-        val controls=section("4 · Rootless controls")
+        val controls=section("3 · Rootless controls")
         controls.addView(Switch(this).apply{text="Replace hardware volume keys";setTextColor(Color.WHITE);isChecked=RootlessOptions.replaceKeys(this@MainActivity);setOnCheckedChangeListener{_,v->RootlessOptions.set(this@MainActivity,"replaceKeys",v)}},LinearLayout.LayoutParams(-1,dp(52)))
         controls.addView(text("Turn off to pass physical keys to Android. Passive volume observation may still show the custom HUD on supported devices.",12f,0xffaab7ca.toInt()))
-        controls.addView(Switch(this).apply{text="Live window glass (Android 14+)";setTextColor(Color.WHITE);isEnabled=android.os.Build.VERSION.SDK_INT>=34;isChecked=RootlessOptions.capture(this@MainActivity);setOnCheckedChangeListener{_,v->RootlessOptions.set(this@MainActivity,"capture",v)}},LinearLayout.LayoutParams(-1,dp(52)))
-        controls.addView(text(if(android.os.Build.VERSION.SDK_INT>=34)"Optional: samples only the active application window in memory while the HUD is visible (about 3 FPS due to Android screenshot restrictions). No saved images, node text, network uploads or lock-screen capture. Protected windows use the regular glass fallback." else "Live window sampling requires Android 14 or newer. The regular glass renderer is still available.",12f,0xffaab7ca.toInt()))
-        controls.addView(action("Customize appearance"){showPage(1,true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(10)})
+        controls.addView(text("Lite uses a static dark panel and original spring motion. No Shizuku or screen capture is needed.",13f,0xffc8d3e3.toInt()))
         val help=section("Troubleshooting")
         help.addView(text("If Accessibility is blocked after sideloading, open App info, then the three-dot menu and Allow restricted settings if available. Return to Accessibility and enable iOSVolume. If your device stops the service, check the app battery settings and allow background activity if needed.",13f,0xffc8d3e3.toInt()))
         help.addView(action("Open app info"){runCatching{startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+packageName)))}.onFailure{Toast.makeText(this,"Open app info from Android settings.",Toast.LENGTH_LONG).show()}},LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(10)})
         help.addView(action("System sound settings"){openSetupSettings(android.provider.Settings.ACTION_SOUND_SETTINGS)},LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(8)})
         val limits=section("Device compatibility")
-        limits.addView(text("Android 13 or newer. Android and manufacturer restrictions may prevent replacing the native volume panel. Per-app attenuation and privileged SystemUI hooks are unavailable without root. Disable the Accessibility service to stop the custom HUD entirely.",13f,0xffc8d3e3.toInt()))
+        limits.addView(text("Android 13 or newer. Hardware key delivery and volume policies vary by device. The stock panel is used on the lock screen; passive mode may show both panels. Real blur, refraction, per-app volume and Shizuku are not included in Lite.",13f,0xffc8d3e3.toInt()))
         val about=section("About")
         about.addView(action("Language"){UiText.choose(this)},LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(8)})
-        about.addView(text("1.3.1-rootless-beta2",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
-        about.addView(text(FeatureHelp.help(this,"Safety"),13f,0xffc8d3e3.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(12)})
+        about.addView(text("1.3.2-rootless-lite",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        about.addView(text("No screenshots, root, Shizuku, or network permission. Android audio policies remain in control.",13f,0xffc8d3e3.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(12)})
         about.addView(action("Telegram · @s23_hype"){WelcomeFlow.openChannel(this)},LinearLayout.LayoutParams(-1,dp(46)))
         about.addView(action("Privacy information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.show(true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         about.addView(action("Open source licenses"){showLicenses()},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
         footer=text("Made by s23_hype",11f,0xffaab7ca.toInt()).apply{gravity=Gravity.CENTER}
         body.addView(footer,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(20)})
-        pageGroups[1]=mutableListOf(appearance,volumeAppearance,presets,optics)
+        // Unsupported legacy panels remain detached from navigation.
         pageGroups[2]=mutableListOf(colors,lighting)
-        pageGroups[3]=mutableListOf(position,portraitLayout,landscapeLayout,landscapeExact,behavior,exact,ios,animations)
-        pageGroups[7]=mutableListOf(featureProfiles)
+        pageGroups[3]=mutableListOf(position,portraitLayout,landscapeLayout,behavior,animations)
+
         pageGroups[4]=mutableListOf(visibility)
-        pageGroups[8]=mutableListOf(setup,test,shizuku,controls,help,limits)
+        pageGroups[8]=mutableListOf(setup,test,controls,help,limits)
         pageGroups[5]=mutableListOf(about)
-        pageGroups[6]=mutableListOf(studio,advanced,advancedLens,motionPresets)
+
         // Keep a single view instance for each setting; move call and cyan controls into their relevant menus.
         behavior.removeView(cyan);colors.addView(cyan,LinearLayout.LayoutParams(-1,dp(48)))
-        behavior.removeView(mediaDuringCalls);visibility.addView(mediaDuringCalls,LinearLayout.LayoutParams(-1,dp(52)))
-        behavior.removeView(callHint);visibility.addView(callHint,LinearLayout.LayoutParams(-1,-2))
+        behavior.removeView(mediaDuringCalls);behavior.removeView(callHint)
+        behavior.removeView(batteryGlass)
+        colors.removeView(tintButton)
+        visibility.removeView(lockscreenBar)
+        // Remove the lock-screen explanatory row, originally inserted just after the switch.
+        visibility.removeViewAt(0)
+        visibility.removeView(showTabs)
+        animations.removeViewAt(1)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT){if(currentPage!=0 || pendingPage!=null)showPage(0,true)else finish()}
         for(choice in listOf(themeChoice,sliderChoice,backgroundChoice,strengthChoice,side,landscapeSide,startup,barStyle,portraitStyle,previewOrientation,motion,glowChoice,hudDuration,exactMaterialChoice)){
             glassViews.add(choice)
@@ -1320,7 +1316,7 @@ private class PositionPreview(context:Context,private val interactive:Boolean=tr
             val rad=capsule.height()/2f
             edgeGlow.halo(c,capsule,rad,true,demoReveal,expansion,level,abs(stretch).coerceIn(0f,1f))
             val optical=settings.sliderTheme==2 && materialLens.draw(c,p,capsule,rad,wallpaper,255,if(settings.exactIosBar)0x71000000 else 0x301c2331,volumeOptics=true,heavy=settings.glassStrength==1,softSource=blurredWallpaper,hud=true)
-            if(!optical)GlassMaterial.hudSurface(c,p,capsule,rad,if(settings.sliderTheme!=2 || settings.liquidBlur || settings.safeGlass)blurredWallpaper else wallpaper,settings,255)
+            if(!optical)GlassMaterial.hudSurface(c,p,capsule,rad,null,settings,255)
             clip.reset();clip.addRoundRect(capsule,rad,rad,Path.Direction.CW)
             val save=c.save();c.clipPath(clip);p.color=GlassMaterial.hudFill(settings,255,optical);c.drawPath(liquid.makeHorizontal(capsule,level,settings.motion),p);if(expansion>.35f)liquid.horizontalParticles(c,capsule,level,settings.motion,expansion)
             val iconColor=if(level*capsule.width()>capsule.height()*.54f)VolumePalette.filledIcon(settings,255)else VolumePalette.icon(settings,Color.WHITE)
@@ -1333,7 +1329,7 @@ private class PositionPreview(context:Context,private val interactive:Boolean=tr
         val verticalRadius=capsule.width()*.5f
         edgeGlow.halo(c,capsule,verticalRadius,false,1f,expansion,level,abs(stretch).coerceIn(0f,1f))
         val optical=settings.sliderTheme==2 && materialLens.draw(c,p,capsule,verticalRadius,wallpaper,255,if(settings.exactIosBar)0x71000000 else 0x301c2331,volumeOptics=true,heavy=settings.glassStrength==1,softSource=blurredWallpaper,hud=true)
-        if(!optical)GlassMaterial.hudSurface(c,p,capsule,verticalRadius,if(settings.sliderTheme!=2 || settings.liquidBlur || settings.safeGlass)blurredWallpaper else wallpaper,settings,255)
+        if(!optical)GlassMaterial.hudSurface(c,p,capsule,verticalRadius,null,settings,255)
         clip.reset();clip.addRoundRect(capsule,verticalRadius,verticalRadius,Path.Direction.CW)
         val save=c.save();c.clipPath(clip);p.color=GlassMaterial.hudFill(settings,255,optical);c.drawPath(liquid.make(capsule,level,settings.motion),p)
         liquid.particles(c,capsule,level,settings.motion,1f);c.restoreToCount(save)

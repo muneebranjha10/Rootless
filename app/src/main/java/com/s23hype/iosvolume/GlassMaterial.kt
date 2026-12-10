@@ -14,7 +14,8 @@ internal object GlassMaterial {
             p.color=Color.WHITE;p.shader=blur;p.alpha=a
             c.drawRoundRect(r,rad,rad,p);p.shader=null
         }else{
-            p.color=Color.argb((a*.62f).toInt(),43,48,59)
+            // Lite: opaque at full animation opacity, so moving content cannot bleed through.
+            p.color=Color.argb(a,30,32,38)
             c.drawRoundRect(r,rad,rad,p)
         }
         if(theme==0){

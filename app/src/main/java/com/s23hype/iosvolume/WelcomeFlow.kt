@@ -79,7 +79,7 @@ internal class WelcomeFlow(private val activity:Activity){
     private fun privacy(review:Boolean){
         page(1,"Privacy & data","iOSVolume 1.3.1",!review){box->
             box.addView(button("Language",false){UiText.choose(activity)},LinearLayout.LayoutParams(-1,dp(44)).apply{bottomMargin=dp(8)})
-            val info=label("• Appearance settings stay on your device.\n\n• Optional live glass samples the foreground app window in memory only while the HUD is visible. Protected windows and the lock screen are excluded. No screen images are saved or uploaded.\n\n• Public audio stream controls are used; no microphone recording or per-app monitoring.\n\n• No analytics, account or network permission. Enable the accessibility service separately. Telegram is optional and opens externally.",13f,0xffd0d7e3.toInt()).apply{gravity=Gravity.START;setLineSpacing(dp(2).toFloat(),1f)}
+            val info=label("• Appearance settings stay on your device.\n\n• Lite does not capture screen images. The dark volume surface is rendered locally without live blur or refraction.\n\n• Public audio stream controls are used; no microphone recording or per-app monitoring.\n\n• No analytics, account or network permission. Enable the accessibility service separately. Telegram is optional and opens externally.",13f,0xffd0d7e3.toInt()).apply{gravity=Gravity.START;setLineSpacing(dp(2).toFloat(),1f)}
             box.addView(info,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(15)})
             box.addView(button(if(review)"Close" else "I understand and agree",true){
                 if(review)dismiss()else{prefs.edit().putInt("privacy_version",1).apply();invite()}

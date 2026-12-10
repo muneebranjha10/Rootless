@@ -85,7 +85,7 @@ class VolumeHudService : AccessibilityService() {
     private val audio by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     private val wm by lazy { getSystemService(Context.WINDOW_SERVICE) as WindowManager }
 
-    private var settings = VolumeSettings()
+    private var settings = VolumeSettings().rootlessLite()
     private var appliedSettings: VolumeSettings? = null
     private var container: FrameLayout? = null
     private var params: WindowManager.LayoutParams? = null
@@ -129,7 +129,7 @@ class VolumeHudService : AccessibilityService() {
         }, {lastSharp=null;lastBlur=null;capsule?.clearBackdrop();mixer?.clearBackdrop()}) }
     private fun readDisplaySettings():VolumeSettings {
         val size=screenSize()
-        return VolumeSettings.read(this).forDisplay(size.x>size.y).copy(appVolume=false,appPackages=emptySet())
+        return VolumeSettings.read(this).rootlessLite().forDisplay(size.x>size.y)
     }
     private var overlayReady = false
     @Volatile private var stream = AudioManager.STREAM_MUSIC
@@ -231,7 +231,6 @@ class VolumeHudService : AccessibilityService() {
     override fun onServiceConnected() {
         settings = readDisplaySettings()
         activeService=this
-        ShizukuAudio.refresh(this)
         backdrop.configure()
         startStayAlive()
         registerVolumeObserver()
@@ -645,16 +644,7 @@ private fun runDragApply() {
         var endedInert = false
         var steps = 0
         var target = targetFor(dragTargetFraction)
-        // Optional shell path; never repeat an already dispatched write.
-        val shizukuAttempted = dragTargetFraction>=0f && runStream==AudioManager.STREAM_MUSIC &&
-            current!=target && ShizukuAudio.tryMediaTarget(this,target)
-        if(shizukuAttempted){
-            val before=current
-            current=runCatching { audio.getStreamVolume(runStream) }.getOrDefault(before)
-            steps=if(current!=before)1 else 0
-            endedInert=true
-        }
-        while (!shizukuAttempted && steps < 64) {
+        while (steps < 64) {
             if(dragTargetFraction<0f)break
             if (dragTargetStream >= 0 && dragTargetStream != runStream) break
             if (dragTargetStream < 0 && runIsMixer) break
