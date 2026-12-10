@@ -231,6 +231,7 @@ class VolumeHudService : AccessibilityService() {
     override fun onServiceConnected() {
         settings = readDisplaySettings()
         activeService=this
+        ShizukuAudio.refresh(this)
         backdrop.configure()
         startStayAlive()
         registerVolumeObserver()
@@ -644,7 +645,16 @@ private fun runDragApply() {
         var endedInert = false
         var steps = 0
         var target = targetFor(dragTargetFraction)
-        while (steps < 64) {
+        // Optional shell path; never repeat an already dispatched write.
+        val shizukuAttempted = dragTargetFraction>=0f && runStream==AudioManager.STREAM_MUSIC &&
+            current!=target && ShizukuAudio.tryMediaTarget(this,target)
+        if(shizukuAttempted){
+            val before=current
+            current=runCatching { audio.getStreamVolume(runStream) }.getOrDefault(before)
+            steps=if(current!=before)1 else 0
+            endedInert=true
+        }
+        while (!shizukuAttempted && steps < 64) {
             if(dragTargetFraction<0f)break
             if (dragTargetStream >= 0 && dragTargetStream != runStream) break
             if (dragTargetStream < 0 && runIsMixer) break

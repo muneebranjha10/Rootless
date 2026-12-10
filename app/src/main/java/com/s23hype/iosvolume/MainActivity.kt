@@ -109,8 +109,6 @@ class MainActivity : Activity() {
     private lateinit var motion: GlassChoice
     private lateinit var height: SeekBar
     private lateinit var cyan: Switch
-    private lateinit var appsEnabled: Switch
-    private lateinit var chooseApps: Button
     private lateinit var showTabs:Switch
     private lateinit var showSystem:Switch
     private lateinit var showModes:Switch
@@ -166,6 +164,7 @@ class MainActivity : Activity() {
     private val pageGroups=linkedMapOf<Int,MutableList<View>>()
     private var currentPage=0
     private val pageNames=listOf("Overview","Appearance","Colors & lighting","Layout & motion","Volume controls","About","Animation studio","Extra features","Rootless setup")
+    private lateinit var shizukuStatus:TextView
     private lateinit var setupStatus:TextView
     private lateinit var setupHint:TextView
     private lateinit var setupTest:Button
@@ -173,6 +172,7 @@ class MainActivity : Activity() {
     private val setupHandler=android.os.Handler(android.os.Looper.getMainLooper())
     private val setupPoll=object:Runnable{override fun run(){refreshSetup();setupHandler.postDelayed(this,800L)}}
     private fun refreshSetup(){
+        if(::shizukuStatus.isInitialized)shizukuStatus.text=ShizukuAudio.status(this)
         if(!::setupStatus.isInitialized)return
         val enabled=VolumeHudService.isEnabled(this)
         val connected=enabled && VolumeHudService.isConnected()
@@ -308,15 +308,11 @@ class MainActivity : Activity() {
         iconButton.text="${tr("Icons")} · ${if(settings.cyan)tr("Cyan") else colorLabel(settings.iconColor)}"
         tintButton.text="${tr("Glass tint")} · ${colorLabel(settings.glassTint)}"
         glowButton.text="${tr("Glow color")} · ${colorLabel(settings.customGlow)}"
-        appsEnabled.isChecked=settings.appVolume
         showTabs.isChecked=settings.showMixerTabs
         showSystem.isChecked=settings.showSystemVolume
         showModes.isChecked=settings.showSoundModes
         mediaDuringCalls.isChecked=settings.mediaDuringCalls
         lockscreenBar.isChecked=settings.lockscreenBar
-        chooseApps.isEnabled=settings.appVolume
-        chooseApps.alpha=if(settings.appVolume)1f else .45f
-        chooseApps.text="${tr("Choose apps")} · ${settings.appPackages.size}"
         preview.applySettings(previewConfig.copy(thinFirst=previewConfig.thinFirst && !previewConfig.keepFull),animate,previewLandscape)
         // The Appearance page edits the standard material, not the independent landscape lens.
         opticsPreview.applySettings(settings.copy(exactLandscapeMode=false).forDisplay(previewLandscape).copy(thinFirst=false),animate,previewLandscape)
@@ -899,8 +895,6 @@ class MainActivity : Activity() {
         showModes=Switch(this).apply{text=tr("Sound / Vibrate / Silent");setTextColor(Color.WHITE);setOnCheckedChangeListener{_,checked->if(!updating)update(settings.copy(showSoundModes=checked))}}
         listOf(showTabs,showSystem,showModes).forEach{visibility.addView(it,LinearLayout.LayoutParams(-1,dp(49)))}
         visibility.addView(text("System volume stays horizontal below the capsules. Hidden controls reduce the panel size.",12f,0xffaab7ca.toInt()))
-        appsEnabled=Switch(this)
-        chooseApps=Button(this)
         val setup=section("1 · Connect iOSVolume")
         setupStatus=text("Checking service…",19f,Color.WHITE,true)
         setup.addView(setupStatus,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
@@ -921,11 +915,18 @@ class MainActivity : Activity() {
             refreshSetup()
         }
         test.addView(setupTest,LinearLayout.LayoutParams(-1,dp(50)))
-        val controls=section("3 · Rootless controls")
+        val shizuku=section("3 · Shizuku (optional)")
+        shizukuStatus=text("Checking Shizuku…",15f,Color.WHITE,true)
+        shizuku.addView(shizukuStatus)
+        shizuku.addView(action("Authorize Shizuku"){Toast.makeText(this,ShizukuAudio.request(this),Toast.LENGTH_LONG).show();refreshSetup()},LinearLayout.LayoutParams(-1,dp(50)))
+        shizuku.addView(Switch(this).apply{text="Experimental Shizuku media slider";setTextColor(Color.WHITE);isChecked=RootlessOptions.shizukuAudio(this@MainActivity);setOnCheckedChangeListener{_,v->RootlessOptions.set(this@MainActivity,"shizukuAudio",v);refreshSetup()}},LinearLayout.LayoutParams(-1,dp(52)))
+        shizuku.addView(text("Optional direct media volume targets via ADB shell. Other streams and hardware keys use Android audio. When disconnected, Accessibility remains available. Does not increase capture FPS.",12f,0xffaab7ca.toInt()))
+        shizuku.addView(text("Device: "+android.os.Build.MANUFACTURER+" "+android.os.Build.MODEL+" · Android "+android.os.Build.VERSION.RELEASE,12f,0xffaab7ca.toInt()))
+        val controls=section("4 · Rootless controls")
         controls.addView(Switch(this).apply{text="Replace hardware volume keys";setTextColor(Color.WHITE);isChecked=RootlessOptions.replaceKeys(this@MainActivity);setOnCheckedChangeListener{_,v->RootlessOptions.set(this@MainActivity,"replaceKeys",v)}},LinearLayout.LayoutParams(-1,dp(52)))
         controls.addView(text("Turn off to pass physical keys to Android. Passive volume observation may still show the custom HUD on supported devices.",12f,0xffaab7ca.toInt()))
         controls.addView(Switch(this).apply{text="Live window glass (Android 14+)";setTextColor(Color.WHITE);isEnabled=android.os.Build.VERSION.SDK_INT>=34;isChecked=RootlessOptions.capture(this@MainActivity);setOnCheckedChangeListener{_,v->RootlessOptions.set(this@MainActivity,"capture",v)}},LinearLayout.LayoutParams(-1,dp(52)))
-        controls.addView(text(if(android.os.Build.VERSION.SDK_INT>=34)"Optional: samples only the active application window in memory while the HUD is visible. No saved images, node text, network uploads or lock-screen capture. Protected windows use the regular glass fallback." else "Live window sampling requires Android 14 or newer. The regular glass renderer is still available.",12f,0xffaab7ca.toInt()))
+        controls.addView(text(if(android.os.Build.VERSION.SDK_INT>=34)"Optional: samples only the active application window in memory while the HUD is visible (about 3 FPS due to Android screenshot restrictions). No saved images, node text, network uploads or lock-screen capture. Protected windows use the regular glass fallback." else "Live window sampling requires Android 14 or newer. The regular glass renderer is still available.",12f,0xffaab7ca.toInt()))
         controls.addView(action("Customize appearance"){showPage(1,true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(10)})
         val help=section("Troubleshooting")
         help.addView(text("If Accessibility is blocked after sideloading, open App info, then the three-dot menu and Allow restricted settings if available. Return to Accessibility and enable iOSVolume. If your device stops the service, check the app battery settings and allow background activity if needed.",13f,0xffc8d3e3.toInt()))
@@ -935,7 +936,7 @@ class MainActivity : Activity() {
         limits.addView(text("Android 13 or newer. Android and manufacturer restrictions may prevent replacing the native volume panel. Per-app attenuation and privileged SystemUI hooks are unavailable without root. Disable the Accessibility service to stop the custom HUD entirely.",13f,0xffc8d3e3.toInt()))
         val about=section("About")
         about.addView(action("Language"){UiText.choose(this)},LinearLayout.LayoutParams(-1,dp(48)).apply{bottomMargin=dp(8)})
-        about.addView(text("1.3.1-rootless-beta1",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        about.addView(text("1.3.1-rootless-beta2",14f,0xffb8eaff.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
         about.addView(text(FeatureHelp.help(this,"Safety"),13f,0xffc8d3e3.toInt()),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(12)})
         about.addView(action("Telegram · @s23_hype"){WelcomeFlow.openChannel(this)},LinearLayout.LayoutParams(-1,dp(46)))
         about.addView(action("Privacy information"){welcome?.dismiss();welcome=WelcomeFlow(this);welcome?.show(true)},LinearLayout.LayoutParams(-1,dp(46)).apply{topMargin=dp(8)})
@@ -947,7 +948,7 @@ class MainActivity : Activity() {
         pageGroups[3]=mutableListOf(position,portraitLayout,landscapeLayout,landscapeExact,behavior,exact,ios,animations)
         pageGroups[7]=mutableListOf(featureProfiles)
         pageGroups[4]=mutableListOf(visibility)
-        pageGroups[8]=mutableListOf(setup,test,controls,help,limits)
+        pageGroups[8]=mutableListOf(setup,test,shizuku,controls,help,limits)
         pageGroups[5]=mutableListOf(about)
         pageGroups[6]=mutableListOf(studio,advanced,advancedLens,motionPresets)
         // Keep a single view instance for each setting; move call and cyan controls into their relevant menus.

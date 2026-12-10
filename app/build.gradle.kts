@@ -9,9 +9,10 @@ android {
         applicationId = "com.s23hype.iosvolume.a11y"
         minSdk = 33
         targetSdk = 36
-        versionCode = 27
-        versionName = "1.3.1-rootless-beta1"
+        versionCode = 28
+        versionName = "1.3.1-rootless-beta2"
     }
+    buildFeatures { aidl = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -21,4 +22,9 @@ android {
         debug { isMinifyEnabled = false }
         release { isMinifyEnabled = false }
     }
+}
+
+dependencies {
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }
