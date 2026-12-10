@@ -9,8 +9,8 @@ android {
         applicationId = "com.s23hype.iosvolume.a11y"
         minSdk = 33
         targetSdk = 36
-        versionCode = 36
-        versionName = "1.3.9-rootless-performance-beta"
+        versionCode = 37
+        versionName = "1.4.0-rootless-public-beta"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

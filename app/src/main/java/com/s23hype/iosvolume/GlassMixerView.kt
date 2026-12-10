@@ -330,12 +330,12 @@ internal class GlassMixerView(
         // Refresh both when a new capture arrives, even when no volume changes.
         postInvalidateOnAnimation()
     }
-    fun open() { returning=false;animateTo(1f,if(horizontalBar)430L else 620L,true,null) }
+    fun open() { returning=false;animateTo(1f,if(horizontalBar)380L else 500L,true,null) }
     fun closeAnimated(done:()->Unit) {
         active=-1;modePress=-1;tabPressed=false
         pageAnimator?.cancel();returnPageBlend=pageBlend;returning=true;returnStart=progress.coerceAtLeast(.001f)
         appPage.show(false)
-        animateTo(0f,if(horizontalBar)260L else 360L,false,done)
+        animateTo(0f,if(horizontalBar)220L else 260L,false,done)
     }
     private fun animateTo(to:Float,ms:Long,opening:Boolean,done:(()->Unit)?) {
         animator?.removeAllListeners(); animator?.cancel()
@@ -429,10 +429,22 @@ internal class GlassMixerView(
         val cell=modeRow.width()/3f
         for(i in 0..2){val x=modeRow.left+i*cell;modeCells[i].set(x,modeRow.top,x+cell,modeRow.bottom)}
     }
+    private val returningPrimary=RectF()
     private fun glass(c:Canvas,r:RectF,rad:Float,index:Int,tint:Int,opacity:Int){
         if(index==0){
             val t=progress.coerceIn(0f,1f)
             val blend=t*t*(3f-2f*t)
+            if(returning && !horizontalBar && !palette.exactLandscapeMode && originSet && t<.75f){
+                // Fade the wide mixer sheet before the secondary sliders have fully retracted.
+                // Keep the primary pill opaque throughout the return morph.
+                val fade=(t/.75f).coerceIn(0f,1f)
+                val panelAlpha=(opacity*fade*fade*(3f-2f*fade)).toInt()
+                if(panelAlpha>0)drawPanelMaterial(c,r,rad,materialTheme,panelAlpha,materialLens)
+                returningPrimary.set(mix(originCapsule.left,rows[0].left,t),mix(originCapsule.top,rows[0].top,t),
+                    mix(originCapsule.right,rows[0].right,t),mix(originCapsule.bottom,rows[0].bottom,t))
+                drawPanelMaterial(c,returningPrimary,returningPrimary.width()*.5f,capsuleTheme,opacity,morphLens)
+                return
+            }
             if(capsuleTheme!=materialTheme && blend<.999f){
                 // Match capsule material at the morph origin, then transition to chosen background.
                 drawPanelMaterial(c,r,rad,capsuleTheme,opacity,morphLens)

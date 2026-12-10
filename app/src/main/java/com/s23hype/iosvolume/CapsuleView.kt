@@ -122,6 +122,8 @@ internal class CapsuleView(context: Context, initial: Float, private val adjust:
     var onExpandedByTouch: (() -> Unit)? = null
     var onAdjustmentFinished: (() -> Unit)? = null
     fun isCompact():Boolean=compactMode
+    /** Predict one queued hardware step visually; the audio worker always reconciles the real level. */
+    fun previewCompactStep(value:Float){if(compactMode && !dragging && showTarget>0f)setVolume(value)}
     fun touchInProgress():Boolean=dragging || longFired || routePressed
     fun displayedLevel():Float=level.coerceIn(0f,1f)
     fun pulseAtLimit(){

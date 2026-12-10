@@ -60,3 +60,9 @@ assert "real capture FPS" in source("RootlessBackdrop")
 assert "RuntimeShader" in source("BackdropTransition")
 assert "Smooth blur transitions" in ui
 assert "bitmap.copy(Bitmap.Config.ARGB_8888,false)" in source("WindowGpuBlur")
+
+assert "EXIT_MAX_MS = 900L" in source("VolumeHudService")
+assert "fillSpeed=140,shrinkSpeed=135" in source("VolumeHudService")
+assert "previewCompactStep" in source("CapsuleView")
+assert "view.visibility=View.INVISIBLE" in source("VolumeHudService")
+assert "returningPrimary" in source("GlassMixerView")

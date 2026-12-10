@@ -1,6 +1,9 @@
-# iOSVolume Rootless Performance Beta — 1.3.9
+# iOSVolume Rootless Public Beta — 1.4.0
 
 A smaller Android 13+ accessibility volume overlay by s23_hype. No root, Shizuku, LSPosed, screen capture or network permission.
+
+## 1.4.0 public beta candidate
+Faster compact rail fill and shape response through a transient motion profile; one visual hardware-step prediction is reconciled with the actual audio result. Shorter mixer transitions, early fade of the wide return sheet, synchronized final texture handoff, and a bounded 900 ms exit watchdog. Duplicate closing-window volume broadcasts are ignored. The four pinned original animation/render sections and GPU blur engine remain unchanged. Physical device testing required before release.
 
 ## 1.3.9 performance beta
 Optional display-paced GPU crossfade between compatible captured frames; raw capture interval remains 340 ms. This is temporal smoothing, not motion interpolation or new background frames. Stable small bitmap ownership prevents ImageReader buffer reuse during drawing; worker processing adapts its pixel budget, and UI status reports measured capture FPS and processing time. Existing spring animations, native compositor blur, and window capture remain. No new privileged capture backend or Shizuku dependency. Test on real devices before public release.

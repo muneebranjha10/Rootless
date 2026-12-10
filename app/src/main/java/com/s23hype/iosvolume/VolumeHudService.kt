@@ -37,7 +37,7 @@ class VolumeHudService : AccessibilityService() {
         private const val TAG = "iOSVolumeA11y"
         private const val FG_NOTIFICATION_ID = 1
         private const val FG_CHANNEL_ID = "hud_alive"
-        private const val EXIT_MAX_MS = 4000L
+        private const val EXIT_MAX_MS = 900L
         private const val KEY_REPEAT_INITIAL_DELAY_MS = 350L
         private const val KEY_REPEAT_INTERVAL_MS = 100L
         private const val KEY_REPEAT_MAX_MS = 5000L
@@ -91,7 +91,12 @@ class VolumeHudService : AccessibilityService() {
     private var appliedSettings: VolumeSettings? = null
     @Volatile private var nativeBlurActive=false
     private val blurAvailability=java.util.function.Consumer<Boolean>{main.post{if(activeService===this)syncNativeBlur()}}
-    private fun renderSettings()=if(nativeBlurActive)settings.copy(theme=0,volumeTheme=0,mixerTheme=0)else settings
+    private fun renderSettings():VolumeSettings{
+        // Renderer-only timing profile; saved settings and original spring equations stay intact.
+        val tuned=settings.copy(customMotion=true,fillSpeed=140,shrinkSpeed=135,expandSpeed=120,
+            stretchSpeed=135,openSpeed=115,closeSpeed=130)
+        return if(nativeBlurActive)tuned.copy(theme=0,volumeTheme=0,mixerTheme=0)else tuned
+    }
     private fun syncNativeBlur(){
         runCatching{applyNativeBlur()}.onFailure{error->
             Log.w(TAG,"Native blur disabled after window error",error)
@@ -185,6 +190,13 @@ class VolumeHudService : AccessibilityService() {
     private fun warmAudio(){dragApplyHandler.post{for(which in intArrayOf(AudioManager.STREAM_MUSIC,AudioManager.STREAM_VOICE_CALL)){runCatching{sampleAudio(which)}}}}
     private fun queueKeyStep(down:Boolean){
         val generation=keyGeneration;val selected=stream
+        if(pendingKeys==0 && mixer==null && capsule?.isCompact()==true){
+            val previous=audioCache[selected]
+            if(previous!=null){
+                val expected=(previous.level+if(down)-1 else 1).coerceIn(previous.min,previous.max)
+                capsule?.previewCompactStep(expected.toFloat()/previous.max.coerceAtLeast(1))
+            }
+        }
         pendingKeys++
         dragApplyHandler.post{
             var result:AudioSnapshot?=null
@@ -249,6 +261,9 @@ class VolumeHudService : AccessibilityService() {
             if(audio.isVolumeFixed || (isLocked() && !settings.lockscreenBar) || dragApplyActive || pendingKeys>0)return
             val changedStream=intent.getIntExtra(EXTRA_STREAM_TYPE,-1)
             if(!shown){
+                // A delayed duplicate broadcast from our own key adjustment must not reopen a closing HUD.
+                if(closing && changedStream==stream && lastObserved>=0 &&
+                    runCatching{audio.getStreamVolume(stream)==lastObserved}.getOrDefault(false))return
                 if(changedStream>=0 && VolumeRoute.supported(changedStream) && !VolumeRoute.isRemote(changedStream))show(null,changedStream)
                 return
             }
@@ -828,6 +843,8 @@ private fun runDragApply() {
         }
         view.closeAnimated{
             if(mixer!==view)return@closeAnimated
+            // Do not draw the old large mixer after the window switches to capsule bounds.
+            view.visibility=View.INVISIBLE
             cap?.layoutParams=FrameLayout.LayoutParams(rect.width(),rect.height())
             awaitLayout(root,rect,{cap==null || (cap.width==rect.width() && cap.height==rect.height())}){
                 if(mixer===view){
@@ -835,6 +852,7 @@ private fun runDragApply() {
                     cap?.let{
                         it.translationY=0f
                         it.resumeFromMixer(currentFraction())
+                        lastBlur?.let{blur->it.setBackdrop(blur,lastCrop,lastSx,lastSy,lastSharp)}
                         it.setAudioGlyph(VolumeRoute.icon(audio,stream),VolumeRoute.isCall(stream))
                         it.visibility=View.VISIBLE
                     }
