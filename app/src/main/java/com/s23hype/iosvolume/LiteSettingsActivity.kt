@@ -33,6 +33,8 @@ class LiteSettingsActivity:Activity(){
     private lateinit var blurStatus:TextView
     private lateinit var test:Button
     private var blurSwitch:Switch?=null
+    private var windowBlurSwitch:Switch?=null
+    private var syncingBlurSwitches=false
     private var captureStatus:TextView?=null
     private var cfg=VolumeSettings()
     private var page=0
@@ -117,12 +119,17 @@ class LiteSettingsActivity:Activity(){
         status.setTextColor(if(connected)0xff8ce6b2.toInt()else 0xffffcf86.toInt())
         val supported=DeviceProfile.blurAvailable(this)
         blurStatus.text=when{
+            RootlessOptions.capture(this)->"GPU window blur selected · see status below"
             !RootlessOptions.nativeBlur(this)->if(supported)"System blur available · switched off" else "System blur unavailable · solid fallback"
             !supported->"Android reports blur unavailable · solid fallback"
             VolumeHudService.nativeBlurRequestedNow()->"Blur request accepted · visual result depends on Android"
             else->"Native blur enabled · press a volume key or test it"
         }
-        blurSwitch?.let{if(it.isChecked!=RootlessOptions.nativeBlur(this))it.isChecked=RootlessOptions.nativeBlur(this)}
+        syncingBlurSwitches=true
+        try{
+            blurSwitch?.isChecked=RootlessOptions.nativeBlur(this)
+            windowBlurSwitch?.isChecked=RootlessOptions.capture(this)
+        }finally{syncingBlurSwitches=false}
         blurStatus.setTextColor(if(supported)accent else muted)
         captureStatus?.text="Window blur: "+VolumeHudService.windowBlurStatus()
         if(::test.isInitialized)test.isEnabled=connected
@@ -234,10 +241,10 @@ class LiteSettingsActivity:Activity(){
         if(!DeviceProfile.complete(this)){renderSetup();return}
         navigation.visibility=View.VISIBLE
         navButtons.forEachIndexed{i,v->v.background=ripple(if(i==index)accent else 0xff171a21.toInt());v.setTextColor(if(i==index)Color.BLACK else ink)}
-        page=index;blurSwitch=null;captureStatus=null;content.removeAllViews()
+        page=index;blurSwitch=null;windowBlurSwitch=null;captureStatus=null;content.removeAllViews()
         when(index){
             0->{
-                val box=section("Your volume, your style","Rootless  •  1.4.2  /  Public Beta")
+                val box=section("Your volume, your style","Rootless  •  1.4.3  /  Public Beta")
                 add(box,text(DeviceProfile.brand(this)+"  ·  "+DeviceProfile.version(this),18f,accent,true),10)
                 add(box,text("Actual device: "+android.os.Build.MODEL+" · "+DeviceProfile.detectedVersion+" · "+if(DeviceProfile.highRefresh(this))"High-refresh display" else "Standard refresh",12f,muted),6)
                 add(box,button("Reconfigure device"){DeviceProfile.restart(this);renderSetup()},8)
@@ -245,9 +252,9 @@ class LiteSettingsActivity:Activity(){
                 blurStatus=text("",13f,muted);add(box,blurStatus,5)
                 add(box,button("Manage Accessibility",true){launch(Settings.ACTION_ACCESSIBILITY_SETTINGS)},14)
                 test=button("Test real volume HUD"){showHud()};add(box,test,8)
-                val blur=section("Live background blur","Android compositor effect, not a screenshot or a simulated glass texture.")
+                val blur=section("Native background blur","Optional Android compositor effect. GPU window blur is a separate mode below.")
                 if(DeviceProfile.blurAvailable(this)){
-                blurSwitch=toggle(blur,"Native screen blur (experimental)",RootlessOptions.nativeBlur(this)){RootlessOptions.set(this,"nativeBlur",it);refresh()}
+                blurSwitch=toggle(blur,"Native screen blur (experimental)",RootlessOptions.nativeBlur(this)){if(!syncingBlurSwitches){RootlessOptions.set(this,"nativeBlur",it);refresh()}}
                 add(blur,button("Enable and test native blur",true){
                     RootlessOptions.set(this,"nativeBlur",true);refresh();showHud()
                 },8)
@@ -260,7 +267,8 @@ class LiteSettingsActivity:Activity(){
                 if(android.os.Build.VERSION.SDK_INT>=34){
                     val capture=section("GPU window blur","Real app background, no screen-sharing session. Android 14+.")
                     add(capture,text("Optional: Accessibility captures the active app window only while the volume panel is visible. Frames are blurred in memory. Android limits updates to about 3 FPS. Protected windows are not captured. No screenshots are saved or sent.",13f,muted),8)
-                    toggle(capture,"Enable GPU window blur",RootlessOptions.capture(this)){on->
+                    windowBlurSwitch=toggle(capture,"Enable GPU window blur",RootlessOptions.capture(this)){on->
+                        if(syncingBlurSwitches)return@toggle
                         if(!on){RootlessOptions.set(this,"windowBlur",false);refresh()}
                         else AlertDialog.Builder(this).setTitle("Allow live window blur?")
                             .setMessage("Use the Accessibility screenshot capability only while the volume panel is visible, to blur the current app window. No recordings or uploads. You may disable this at any time.")

@@ -75,7 +75,14 @@ assert "duration=if(old==null)150L else 300L" in source("BackdropTransition")
 assert "view.postInvalidateOnAnimation()" in source("BackdropTransition")
 
 assert "mixerReturnSlot" in source("VolumeHudService")
-assert "closeRootlessStationary(cap,finish)" in source("VolumeHudService")
+assert "root.animate().alpha(0f).setDuration(180L)" in source("VolumeHudService")
 assert "closeRootlessStationary" in source("GlassMixerView")
 assert "TYPE_INPUT_METHOD" in source("RootlessBackdrop")
 assert "selectedBounds==bounds" in source("RootlessBackdrop")
+
+svc=source("VolumeHudService")
+portrait=svc[svc.index("if(!settings.horizontalBar){",svc.index("private fun closeMixer()")):svc.index("val cap=capsule",svc.index("private fun closeMixer()"))]
+assert "resizeWindow(" not in portrait and "resetOverlayState()" in portrait
+assert "dragRevision.get()" in svc and "generation!=keyGeneration" in svc
+assert "callbackWatchdog" in source("RootlessBackdrop") and "serial!=requestSerial" in source("RootlessBackdrop")
+assert "syncingBlurSwitches" in ui

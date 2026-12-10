@@ -181,7 +181,8 @@ class VolumeHudService : AccessibilityService() {
     private var lastObserved = -1
     private data class AudioSnapshot(val stream:Int,val level:Int,val min:Int,val max:Int)
     private val audioCache=java.util.concurrent.ConcurrentHashMap<Int,AudioSnapshot>()
-    private var keyGeneration=0
+    @Volatile private var keyGeneration=0
+    private val dragRevision=java.util.concurrent.atomic.AtomicLong(0L)
     private var pendingKeys=0
     private fun sampleAudio(which:Int):AudioSnapshot{
         val max=audio.getStreamMaxVolume(which).coerceAtLeast(1)
@@ -200,6 +201,7 @@ class VolumeHudService : AccessibilityService() {
         }
         pendingKeys++
         dragApplyHandler.post{
+            if(activeService!==this)return@post
             var result:AudioSnapshot?=null
             var moved=false
             var handled=false
@@ -296,7 +298,7 @@ class VolumeHudService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if(isLocked()){backdrop.stop();if(!settings.lockscreenBar || mixer!=null)resetOverlayState()}
+        if(isLocked()){if(shown||closing||mixer!=null)resetOverlayState() else backdrop.stop()}
         else if(RootlessOptions.capture(this))backdrop.windowChanged()
     }
     override fun onConfigurationChanged(newConfig:android.content.res.Configuration){
@@ -419,6 +421,7 @@ class VolumeHudService : AccessibilityService() {
     }
 
     private fun onVolumeKey(down:Boolean):Boolean{
+        if(mixerClosing && !settings.horizontalBar){resetOverlayState();return show(down)}
         if(!shown)return show(down)
         return step(down)
     }
@@ -499,6 +502,7 @@ private fun ensureOverlay() {
             old.landscapeX != settings.landscapeX || old.landscapeY != settings.landscapeY ||
             old.portraitX != settings.portraitX || old.portraitY != settings.portraitY ||
             old.exactIosBar != settings.exactIosBar || old.compactSize != settings.compactSize || old.exactLandscapeMode!=settings.exactLandscapeMode || old.landscapeShowRouteButton!=settings.landscapeShowRouteButton || old.landscapeShowLabel!=settings.landscapeShowLabel
+        if(positionChanged && mixer!=null){resetOverlayState();return}
         if (positionChanged && mixer == null && overlayReady) {
             val rect = plannedCapsuleRect()
             Log.d(TAG, "Position settings changed; moving overlay window to $rect")
@@ -553,6 +557,7 @@ private fun show(firstStepDown: Boolean?,observedStream:Int?=null): Boolean {
             val cap = capsule ?: return false
             val root = container ?: return false
             main.removeCallbacks(hideWindowRunnable)
+            root.alpha=1f;cap.alpha=1f
             root.visibility = View.VISIBLE
             cap.visibility = View.VISIBLE
             val reversing=closing
@@ -606,7 +611,8 @@ private fun tearDown() {
     }
 
     private fun resetOverlayState() {
-        layoutGeneration++;keyGeneration++;pendingKeys=0
+        layoutGeneration++;keyGeneration++;dragRevision.incrementAndGet();pendingKeys=0
+        main.removeCallbacks(dismissRunnable);main.removeCallbacks(mixerTimeout)
         backdrop.stop();closing=false;mixerClosing=false;mixerReturnSlot.setEmpty();dragTargetFraction=-1f;dragTargetStream=-1
         stopKeyRepeat()
         dragActive = false
@@ -618,7 +624,9 @@ private fun tearDown() {
             runCatching { m.dispose() }
         }
         val root = container
+        capsule?.let{runCatching{it.dispose()}}
         if (root != null) {
+            root.animate().withEndAction(null).cancel()
             container = null
             runCatching { wm.removeView(root) }
         }
@@ -664,6 +672,7 @@ private fun refreshFromAudio(haptic: Boolean = false): Float {
 private fun onCapsuleAdjust(value: Float) {
         dragTargetStream = -1
         dragTargetFraction = value.coerceIn(0f, 1f)
+        dragRevision.incrementAndGet()
         dragActive = true
         dragReposts = 0
         if (dragApplyScheduled.compareAndSet(false, true)) {
@@ -675,6 +684,7 @@ private fun onCapsuleAdjust(value: Float) {
 private fun onMixerAdjust(stream: Int, fraction: Float) {
         dragTargetStream = stream
         dragTargetFraction = fraction.coerceIn(0f, 1f)
+        dragRevision.incrementAndGet()
         dragActive = true
         dragReposts = 0
         if (dragApplyScheduled.compareAndSet(false, true)) {
@@ -688,6 +698,8 @@ private fun onMixerAdjustFinished() {
     }
 
 private fun runDragApply() {
+        val revision=dragRevision.get();val generation=keyGeneration
+        if(dragTargetFraction<0f||activeService!==this){dragApplyScheduled.set(false);return}
         dragApplyActive = true
         val runIsMixer = dragTargetStream >= 0
         var runStream = if (runIsMixer) dragTargetStream else stream
@@ -697,7 +709,7 @@ private fun runDragApply() {
             (f.coerceIn(0f, 1f) * runMax).roundToInt().coerceIn(runMin, runMax)
         var current = runCatching { audio.getStreamVolume(runStream) }.getOrDefault(-1)
         if (current < 0) {
-            main.post { dragApplyActive = false; refreshFromAudio() }
+            main.post { if(generation==keyGeneration){dragApplyActive = false; if(shown)refreshFromAudio()} }
             dragApplyScheduled.set(false)
             return
         }
@@ -706,7 +718,7 @@ private fun runDragApply() {
         var steps = 0
         var target = targetFor(dragTargetFraction)
         while (steps < 64) {
-            if(dragTargetFraction<0f)break
+            if(dragTargetFraction<0f||generation!=keyGeneration||revision!=dragRevision.get())break
             if (dragTargetStream >= 0 && dragTargetStream != runStream) break
             if (dragTargetStream < 0 && runIsMixer) break
             target = targetFor(dragTargetFraction)
@@ -746,15 +758,16 @@ private fun runDragApply() {
         val endedOnMusic = runStream == AudioManager.STREAM_MUSIC
         main.post {
             dragApplyActive = false
-            if(!shown || dragTargetFraction<0f)return@post
-            if (endedOnMusic && stream != AudioManager.STREAM_MUSIC) useMusicStream()
+            if(!shown || dragTargetFraction<0f || generation!=keyGeneration || revision!=dragRevision.get())return@post
+            if (!runIsMixer && endedOnMusic && stream != AudioManager.STREAM_MUSIC) useMusicStream()
             refreshFromAudio(haptic = moved && !runIsMixer)
             if (runIsMixer) mixer?.refreshLevels(force = true)
             if (runIsMixer && endedInert) mixer?.notifyWorkerInert(runStream)
             scheduleDismiss()
         }
         dragApplyScheduled.set(false)
-        if (!reached && dragActive && !endedInert && dragReposts < MAX_DRAG_REPOSTS) {
+        val newer=dragRevision.get()!=revision && dragTargetFraction>=0f
+        if ((newer || (!reached && dragActive && !endedInert && dragReposts < MAX_DRAG_REPOSTS)) && activeService===this) {
             dragReposts++
             if (dragApplyScheduled.compareAndSet(false, true)) {
                 dragApplyHandler.post(dragApplyRunnable)
@@ -836,6 +849,17 @@ private fun runDragApply() {
         dragActive=false;dragTargetFraction=-1f;dragTargetStream=-1
         container?.setOnTouchListener(null)
         main.removeCallbacks(mixerTimeout)
+        if(!settings.horizontalBar){
+            // Release-safe portrait close: no return morph, no visible window resize,
+            // and no second capsule appearing at another Y coordinate.
+            val root=container ?: run{resetOverlayState();return}
+            backdrop.pause()
+            root.animate().cancel()
+            root.animate().alpha(0f).setDuration(180L)
+                .setInterpolator(android.view.animation.LinearInterpolator())
+                .withEndAction{if(container===root&&mixer===view&&mixerClosing)resetOverlayState()}.start()
+            return
+        }
         val cap=capsule
         val rect=if(mixerReturnSlot.isEmpty)plannedCapsuleRect() else android.graphics.Rect(mixerReturnSlot)
         val root=container ?: return
@@ -846,9 +870,7 @@ private fun runDragApply() {
             origin.offset((rect.left-xy[0]).toFloat(),(rect.top-xy[1]).toFloat())
             view.setOrigin(origin,fraction)
         }
-        // In portrait, a mixer row and the standalone capsule have different Y
-        // coordinates. A stationary dissolve avoids the visible up/down detour.
-        // Keep the original horizontal morph for landscape.
+        // The horizontal mode retains the existing return morph.
         val finish:()->Unit=finish@{
             if(mixer!==view)return@finish
             // Do not draw the old large mixer after the window switches to capsule bounds.
@@ -859,7 +881,7 @@ private fun runDragApply() {
                     mixer=null;mixerClosing=false
                     cap?.let{
                         it.translationY=0f;it.alpha=1f
-                        if(settings.horizontalBar)it.resumeFromMixer(currentFraction())
+                        it.resumeFromMixer(currentFraction())
                         lastBlur?.let{blur->it.setBackdrop(blur,lastCrop,lastSx,lastSy,lastSharp)}
                         it.setAudioGlyph(VolumeRoute.icon(audio,stream),VolumeRoute.isCall(stream))
                         it.visibility=View.VISIBLE
@@ -871,18 +893,7 @@ private fun runDragApply() {
             params?.let{it.flags=it.flags and WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH.inv()}
             resizeWindow(rect)
         }
-        if(!settings.horizontalBar && cap!=null){
-            val rootXY=IntArray(2);root.getLocationOnScreen(rootXY)
-            cap.layoutParams=FrameLayout.LayoutParams(rect.width(),rect.height()).apply{
-                leftMargin=rect.left-rootXY[0];topMargin=rect.top-rootXY[1]
-            }
-            cap.resetRootlessExit();cap.resumeFromMixer(fraction)
-            lastBlur?.let{blur->cap.setBackdrop(blur,lastCrop,lastSx,lastSy,lastSharp)}
-            cap.alpha=0f;cap.visibility=View.VISIBLE
-            // Draw the returning capsule above the mixer, at its final screen position.
-            cap.bringToFront()
-            view.closeRootlessStationary(cap,finish)
-        }else view.closeAnimated(finish)
+        view.closeAnimated(finish)
     }
 
     private fun openSoundSettings() {

@@ -1,6 +1,9 @@
-# iOSVolume Rootless Public Beta — 1.4.2
+# iOSVolume Rootless Public Beta — 1.4.3
 
 A smaller Android 13+ accessibility volume overlay by s23_hype. No root, Shizuku, LSPosed, screen capture or network permission.
+
+## 1.4.3 release hardening
+Portrait mixer now fades out in its current window (180 ms) and dismisses the HUD completely; no morph back to a capsule or visible window resize. A new key press during the fade opens the normal capsule. Landscape retains the previous morph. Capture callback watchdog, stale-frame expiry, app-change invalidation during closing, audio drag revision guards, overlay teardown and mutually exclusive blur switch synchronization. GPU rendering and existing Android capture interval remain. Static checks and emulator startup are not physical-device animation tests.
 
 ## 1.4.2 public beta candidate
 Portrait mixer close uses a 200 ms stationary dissolve into the original capsule screen slot rather than a vertical morph between mismatched slider positions. Horizontal mixer morph remains. Window capture source selection tolerates input-method and accessibility-overlay focus changes while rejecting active system windows. Published frames must match the selected app ID and bounds; only recent same-window frames can survive transient internal capture errors. Secure/invalid windows still clear immediately. No change to real capture rate. Device verification required.

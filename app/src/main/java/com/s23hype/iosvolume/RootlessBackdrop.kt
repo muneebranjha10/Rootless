@@ -30,6 +30,10 @@ internal class RootlessBackdrop(
     private var generation=0
     private var running=false
     private var busy=false
+    private var requestSerial=0L
+    private var callbackWatchdog:Runnable?=null
+    private fun cancelWatchdog(){callbackWatchdog?.let{main.removeCallbacks(it)};callbackWatchdog=null}
+    private fun invalidateFrame(){lastPublishedAt=0L;averagePeriod=0.0;clear()}
     private var closed=false
     private var lastWindowId=-1
     private var lastBounds=Rect()
@@ -72,16 +76,20 @@ internal class RootlessBackdrop(
     fun windowChanged(){
         // Overlay/IME events do not necessarily mean the underlying app changed.
         // Do not invalidate an in-flight initial capture before a source is known.
-        if(!running||lastWindowId<0)return
+        if(lastWindowId<0)return
         val candidate=window()
         val bounds=Rect()
         candidate?.getBoundsInScreen(bounds)
         if(candidate?.id!=lastWindowId||bounds!=lastBounds){
-            generation++;lastWindowId=-1;lastBounds.setEmpty();clear()
+            generation++;lastWindowId=-1;lastBounds.setEmpty();invalidateFrame()
         }
     }
-    fun stop(){pause();lastWindowId=-1;lastBounds.setEmpty();clear();if(!closed)runCatching{worker.execute{gpu.release()}}}
-    fun close(){stop();closed=true;runCatching{worker.execute{gpu.release()}};worker.shutdown()}
+    fun stop(){
+        val hadSource=running||lastWindowId>=0
+        pause();lastWindowId=-1;lastBounds.setEmpty();invalidateFrame()
+        if(hadSource&&!closed)runCatching{worker.execute{gpu.release()}}
+    }
+    fun close(){stop();closed=true;cancelWatchdog();requestSerial++;busy=false;runCatching{worker.execute{gpu.release()}};worker.shutdown()}
     private fun next(){if(running && !closed){main.removeCallbacks(tick);val interval=if(settings().batteryGlass || settings().extra(HudExtras.ECO))650L else 340L;main.postDelayed(tick,(interval-(SystemClock.uptimeMillis()-lastRequestAt)).coerceAtLeast(16L))}}
     private fun window():AccessibilityWindowInfo?=runCatching{
         val windows=service.windows.filter{it.displayId==android.view.Display.DEFAULT_DISPLAY}
@@ -105,27 +113,38 @@ internal class RootlessBackdrop(
         if(win==null){status="No eligible app window";stop();if(visible() && RootlessOptions.capture(service)){running=true;next()};return}
         val id=win.id;val bounds=Rect();win.getBoundsInScreen(bounds)
         if(bounds.width()<=1 || bounds.height()<=1){stop();if(visible() && RootlessOptions.capture(service)){running=true;next()};return}
-        if(lastWindowId!=id || lastBounds!=bounds){clear();lastWindowId=id;lastBounds.set(bounds)}
+        if(lastWindowId!=id || lastBounds!=bounds){invalidateFrame();lastWindowId=id;lastBounds.set(bounds)}
         val epoch=generation
         val budget=pixelBudget
         val radius=RootlessOptions.blurRadius(service).coerceAtMost(DeviceProfile.maxBlur(service)).toFloat()*service.resources.displayMetrics.density
         busy=true;lastRequestAt=SystemClock.uptimeMillis()
+        val serial=++requestSerial
+        cancelWatchdog()
+        callbackWatchdog=Runnable{
+            if(serial==requestSerial&&busy){
+                requestSerial++;busy=false;invalidateFrame();status="Capture timed out · retrying";if(running)next()
+            }
+        }.also{main.postDelayed(it,1200L)}
         try{
             service.takeScreenshotOfWindow(id,service.mainExecutor,object:AccessibilityService.TakeScreenshotCallback{
                 override fun onFailure(errorCode:Int){
-                    busy=false;status="Window capture unavailable (code "+errorCode+")"
+                    if(serial!=requestSerial||closed)return
+                    cancelWatchdog();busy=false;status="Window capture unavailable (code "+errorCode+")"
                     // Secure/invalid window must never retain an old sample. Rate limiting is transient.
                     if(epoch==generation && errorCode!=AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT){
                         // Internal capture errors may be transient; retain only a recent frame
                         // of the same eligible window. Secure/invalid/permission errors clear immediately.
                         val candidate=window();val currentBounds=Rect();candidate?.getBoundsInScreen(currentBounds)
                         val recent=lastPublishedAt>0L&&SystemClock.uptimeMillis()-lastPublishedAt<=700L
-                        if(errorCode!=AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR||candidate?.id!=id||currentBounds!=bounds||!recent)clear()
+                        if(errorCode!=AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR||candidate?.id!=id||currentBounds!=bounds||!recent)invalidateFrame()
                     }
+                    if(epoch==generation && lastPublishedAt>0L && SystemClock.uptimeMillis()-lastPublishedAt>1000L)invalidateFrame()
                     if(running)next()
                 }
                 override fun onSuccess(result:AccessibilityService.ScreenshotResult){
                     val buffer=result.hardwareBuffer
+                    if(serial!=requestSerial||closed){buffer.close();return}
+                    cancelWatchdog()
                     val hardware=try{Bitmap.wrapHardwareBuffer(buffer,result.colorSpace)}catch(_:Exception){null}finally{buffer.close()}
                     if(hardware==null || closed || epoch!=generation || !visible()){
                         hardware?.recycle();busy=false;if(running)next();return
@@ -160,7 +179,7 @@ internal class RootlessBackdrop(
                                     // Preserve a recent, valid blurred frame only for a processing
                                     // failure on the same window; never across a window or secure error.
                                     val sameWindow=selected?.id==id&&selectedBounds==bounds
-                                    if(!sameWindow||lastPublishedAt==0L||SystemClock.uptimeMillis()-lastPublishedAt>700L)clear()
+                                    if(!sameWindow||lastPublishedAt==0L||SystemClock.uptimeMillis()-lastPublishedAt>700L)invalidateFrame()
                                     status="Waiting for a valid window frame"
                                 }
                             }
@@ -169,6 +188,6 @@ internal class RootlessBackdrop(
                     }}catch(_:Exception){hardware.recycle();busy=false;if(running)next()}
                 }
             })
-        }catch(_:Exception){busy=false;clear();status="Window capture unavailable; re-enable Accessibility if needed";next()}
+        }catch(_:Exception){cancelWatchdog();busy=false;invalidateFrame();status="Window capture unavailable; re-enable Accessibility if needed";next()}
     }
 }
