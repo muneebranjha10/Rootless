@@ -107,7 +107,7 @@ class LiteSettingsActivity:Activity(){
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
         cfg=VolumeSettings.read(this).rootlessLite()
-        try { buildDashboard(state);dashboardReady=true }
+        try { buildDashboard(state);dashboardReady=true;android.util.Log.i("iOSVolumeLite","Dashboard initialized") }
         catch(e:Exception){showRecovery(e)}
         catch(e:LinkageError){showRecovery(e)}
     }
