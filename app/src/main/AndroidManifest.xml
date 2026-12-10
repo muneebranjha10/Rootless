@@ -2,13 +2,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
     <application android:label="iOSVolume Rootless" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:allowBackup="false" android:supportsRtl="true" android:localeConfig="@xml/locales_config" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name="com.s23hype.iosvolume.LiteSettingsActivity" android:theme="@style/VolumeGlassTheme" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
         <activity android:name="com.s23hype.iosvolume.MainActivity" android:theme="@style/VolumeGlassTheme" android:exported="false"/>
-        <service android:name="com.s23hype.iosvolume.LiveBlurCaptureService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
         <service android:name="com.s23hype.iosvolume.VolumeHudService" android:label="iOSVolume Rootless" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:foregroundServiceType="specialUse" android:exported="true">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/volume_hud_service"/>

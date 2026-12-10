@@ -1,8 +1,11 @@
-# iOSVolume Rootless Live Blur Edition — 1.3.7
+# iOSVolume Rootless GPU Blur Edition — 1.3.8
 
 A smaller Android 13+ accessibility volume overlay by s23_hype. No root, Shizuku, LSPosed, screen capture or network permission.
 
-## 1.3.7 experimental live app blur
+## 1.3.8 GPU window blur
+Removed MediaProjection and its foreground service. Optional Android 14+ Accessibility window capture is limited to about 3 updates/sec by Android; no full-display capture or node-tree reading. Uses the GPU blur stage adapted from drdisagree's GlassLayer 1.4.0 (GPL-3.0), with a CPU fallback. Captures only while the HUD is visible and unlocked, with explicit opt-in, and clears invalid frames. Protected windows remain protected. Native compositor blur remains optional. No claim of high-FPS or identical rooted glass. Original setup text reveals retained.
+
+## 1.3.7 experimental live app blur (superseded)
 Android 14+ optional MediaProjection session with user consent and foreground notification. Choose one full-screen app, not the entire display. Full-display-sized or unsuitable source geometry is conservatively rejected; protected content is never bypassed. Frames are downsampled and blurred on a worker, with a target maximum of about 24 updates/s (unmeasured). Approximate app bounds mapping, not exact per-window alignment. No raw images published, no storage or network permission. Stop via app, system sharing controls, or screen off. Native blur and solid fallback remain. First setup and community titles use a local blur-to-clear text reveal.
 
 ## 1.3.6 device onboarding

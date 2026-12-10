@@ -124,28 +124,10 @@ class LiteSettingsActivity:Activity(){
         }
         blurSwitch?.let{if(it.isChecked!=RootlessOptions.nativeBlur(this))it.isChecked=RootlessOptions.nativeBlur(this)}
         blurStatus.setTextColor(if(supported)accent else muted)
-        captureStatus?.text="Session: "+LiveBlurCaptureService.status
+        captureStatus?.text="Window blur: "+VolumeHudService.windowBlurStatus()
         if(::test.isInitialized)test.isEnabled=connected
     }
     private fun launch(action:String){runCatching{startActivity(Intent(action))}.onFailure{Toast.makeText(this,"Settings unavailable",Toast.LENGTH_SHORT).show()}}
-    private fun requestProjection(){
-        if(android.os.Build.VERSION.SDK_INT<34)return
-        if(!VolumeHudService.isConnected()){launch(Settings.ACTION_ACCESSIBILITY_SETTINGS);return}
-        if(LiveBlurCaptureService.running()){Toast.makeText(this,"Stop the current session first",Toast.LENGTH_SHORT).show();return}
-        runCatching{
-            val manager=requireNotNull(getSystemService(android.media.projection.MediaProjectionManager::class.java))
-            startActivityForResult(manager.createScreenCaptureIntent(),902)
-        }.onFailure{Toast.makeText(this,"Screen sharing unavailable",Toast.LENGTH_SHORT).show()}
-    }
-    @Deprecated("Platform activity result for screen-sharing consent")
-    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
-        super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode!=902||resultCode!=RESULT_OK||data==null)return
-        runCatching{
-            startForegroundService(Intent(this,LiveBlurCaptureService::class.java).setAction(LiveBlurCaptureService.START)
-                .putExtra(LiveBlurCaptureService.RESULT,resultCode).putExtra(LiveBlurCaptureService.DATA,data))
-        }.onFailure{Toast.makeText(this,"Unable to start live blur",Toast.LENGTH_SHORT).show()}
-    }
     private fun showHud(){if(!VolumeHudService.testHud{ok->if(!ok)Toast.makeText(this,"HUD unavailable",Toast.LENGTH_SHORT).show()})launch(Settings.ACTION_ACCESSIBILITY_SETTINGS)}
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
@@ -213,7 +195,7 @@ class LiteSettingsActivity:Activity(){
                 val box=section("Enable Accessibility",DeviceProfile.guidance(this))
                 setupConnection=text("",15f,ink,true);add(box,setupConnection!!,14)
                 add(box,button("Open Accessibility settings",true){launch(Settings.ACTION_ACCESSIBILITY_SETTINGS)},14)
-                add(box,text("Enable iOSVolume, then return here. The service must be connected before continuing. It listens for volume keys; it does not read screen content.",13f,muted),10)
+                add(box,text("Enable iOSVolume, then return here. The service must be connected before continuing. It listens for volume keys. Optional GPU blur uses window screenshots only after separate opt-in; no node-tree reading.",13f,muted),10)
                 setupContinue=button("Continue to community"){DeviceProfile.confirmAccessibility(this);renderSetup()};add(box,setupContinue!!,12)
             }
             3->{
@@ -255,7 +237,7 @@ class LiteSettingsActivity:Activity(){
         page=index;blurSwitch=null;captureStatus=null;content.removeAllViews()
         when(index){
             0->{
-                val box=section("Your volume, your style","Rootless  •  1.3.7  /  Live Blur Edition")
+                val box=section("Your volume, your style","Rootless  •  1.3.8  /  GPU Blur Edition")
                 add(box,text(DeviceProfile.brand(this)+"  ·  "+DeviceProfile.version(this),18f,accent,true),10)
                 add(box,text("Actual device: "+android.os.Build.MODEL+" · "+DeviceProfile.detectedVersion+" · "+if(DeviceProfile.highRefresh(this))"High-refresh display" else "Standard refresh",12f,muted),6)
                 add(box,button("Reconfigure device"){DeviceProfile.restart(this);renderSetup()},8)
@@ -276,12 +258,20 @@ class LiteSettingsActivity:Activity(){
                     add(blur,button("Check again"){renderPage(0)},8)
                 }
                 if(android.os.Build.VERSION.SDK_INT>=34){
-                    val capture=section("Live app blur (experimental)","Real selected-app pixels, processed in memory. For Android 14+.")
-                    add(capture,text("Choose ONE app in Android's screen-sharing dialog, not the entire screen. Use a full-screen app. Full-display-sized or incompatible sources are rejected to prevent feedback. Stop sharing anytime; no images are saved or uploaded.",13f,muted),8)
-                    add(capture,button("Start live app blur",true){requestProjection()},12)
-                    add(capture,button("Stop live app blur"){LiveBlurCaptureService.stop(this);Toast.makeText(this,"Screen sharing stopped",Toast.LENGTH_SHORT).show()},8)
-                    captureStatus=text("Session: "+LiveBlurCaptureService.status,13f,accent);add(capture,captureStatus!!,8)
-                    slider(capture,"Live app blur strength",8,DeviceProfile.maxBlur(this),RootlessOptions.blurRadius(this).coerceAtMost(DeviceProfile.maxBlur(this))," dp"){RootlessOptions.setBlurRadius(this,it)}
+                    val capture=section("GPU window blur","Real app background, no screen-sharing session. Android 14+.")
+                    add(capture,text("Optional: Accessibility captures the active app window only while the volume panel is visible. Frames are blurred in memory. Android limits updates to about 3 FPS. Protected windows are not captured. No screenshots are saved or sent.",13f,muted),8)
+                    toggle(capture,"Enable GPU window blur",RootlessOptions.capture(this)){on->
+                        if(!on){RootlessOptions.set(this,"windowBlur",false);refresh()}
+                        else AlertDialog.Builder(this).setTitle("Allow live window blur?")
+                            .setMessage("Use the Accessibility screenshot capability only while the volume panel is visible, to blur the current app window. No recordings or uploads. You may disable this at any time.")
+                            .setNegativeButton("Cancel"){_,_->renderPage(0)}
+                            .setPositiveButton("Enable"){_,_->RootlessOptions.set(this,"windowBlur",true);renderPage(0);showHud()}
+                            .setOnCancelListener{renderPage(0)}.show()
+                    }
+                    add(capture,button("Test GPU window blur"){if(RootlessOptions.capture(this))showHud()else Toast.makeText(this,"Enable window blur first",Toast.LENGTH_SHORT).show()},8)
+                    captureStatus=text("Window blur: "+VolumeHudService.windowBlurStatus(),13f,accent);add(capture,captureStatus!!,8)
+                    slider(capture,"Window blur strength",8,DeviceProfile.maxBlur(this),RootlessOptions.blurRadius(this).coerceAtMost(DeviceProfile.maxBlur(this))," dp"){RootlessOptions.setBlurRadius(this,it)}
+                    add(capture,text("After updating, turn Accessibility off and back on if window capture is unavailable.",12f,muted),6)
                 }
                 val quick=section("Quick setup","Choose a layout, set colors and adjust motion.")
                 add(quick,button("Apply recommended device settings"){update(DeviceProfile.recommended(this,cfg));RootlessOptions.setBlurRadius(this,DeviceProfile.recommendedRadius(this));Toast.makeText(this,"Recommended motion and blur strength applied",Toast.LENGTH_SHORT).show();renderPage(0)},8)
@@ -322,7 +312,7 @@ class LiteSettingsActivity:Activity(){
             }
             3->{
                 val about=section("iOSVolume Rootless","Created by s23_hype  •  Android 13+")
-                add(about,text("No root, Shizuku or network permission. Optional live app blur requires Android screen-sharing consent and processes pixels in memory only. Accessibility does not read screen content.",14f,muted),10)
+                add(about,text("No root, Shizuku or network permission. Optional GPU window blur processes only the active app window while the HUD is visible, with explicit opt-in. No screen-sharing session, storage, network, or node-tree reading.",14f,muted),10)
                 add(about,button("Language"){UiText.choose(this)},10)
                 add(about,button("Telegram @s23_hype"){WelcomeFlow.openChannel(this)},8)
                 add(about,button("Licenses"){val t=runCatching{assets.open("licenses/credits.txt").bufferedReader().use{it.readText()}}.getOrDefault("See source repository for licenses.");AlertDialog.Builder(this).setTitle("Open source licenses").setMessage(t).setPositiveButton("Close",null).show()},8)

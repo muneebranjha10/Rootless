@@ -11,10 +11,12 @@ assert not list(root.rglob("ModuleMain.kt"))
 assert not (root/"resources/META-INF/xposed").exists()
 a=ET.parse(root/"res/xml/volume_hud_service.xml").getroot()
 assert a.attrib[ns+"canRequestFilterKeyEvents"]=="true"
-assert a.attrib[ns+"canTakeScreenshot"]=="false"
-assert a.attrib[ns+"canRetrieveWindowContent"]=="false"
+assert a.attrib[ns+"canTakeScreenshot"]=="true"
+assert a.attrib[ns+"canRetrieveWindowContent"]=="true"
 def source(name): return next(root.rglob(name+".kt")).read_text()
-assert "takeScreenshot" not in source("RootlessBackdrop")
+assert "takeScreenshotOfWindow" in source("RootlessBackdrop")
+assert "takeScreenshot(" not in source("RootlessBackdrop")
+assert "RootlessOptions.capture(service)" in source("RootlessBackdrop")
 assert "rootlessLite().forDisplay" in source("VolumeHudService")
 assert "next.rootlessLite()" in source("MainActivity")
 assert "FLAG_BLUR_BEHIND" in source("VolumeHudService")
@@ -29,7 +31,7 @@ assert Path("tools/smoke_launch.sh").exists()
 assert manifest.find("application/activity").attrib[ns+"name"].endswith("LiteSettingsActivity")
 assert "exactLandscapeMode=false" in source("VolumeSettings")
 assert "shizuku" not in Path("app/build.gradle.kts").read_text().lower()
-print("Lite capture-free compatibility checks passed.")
+print("Lite window-only capture compatibility checks passed.")
 # Preserve original renderer and motion source, excluding the intentional opaque fallback.
 exec(compile(Path("tools/check_rooted_parity.py").read_text(),"tools/check_rooted_parity.py","exec"))
 
@@ -46,8 +48,9 @@ assert "Confirm brand" in ui and "Confirm Android version" in ui and "Continue t
 assert "WelcomeFlow.openChannel(this)" in ui and "Continue to iOSVolume" in ui
 assert "VolumeHudService.isEnabled(c)&&VolumeHudService.isConnected()" in profile
 
-assert "FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION" in source("LiveBlurCaptureService")
-assert "createScreenCaptureIntent()" in ui
 assert "SetupTextReveal.play" in ui
-assert "width>=screenW && height>=screenH" in source("LiveBlurCaptureService")
-assert "publishProjectedBlur" in source("VolumeHudService")
+
+assert not list(root.rglob("LiveBlurCaptureService.kt"))
+assert "FOREGROUND_SERVICE_MEDIA_PROJECTION" not in (root/"AndroidManifest.xml").read_text()
+assert "HardwareRenderer" in source("WindowGpuBlur")
+assert "Allow live window blur?" in ui

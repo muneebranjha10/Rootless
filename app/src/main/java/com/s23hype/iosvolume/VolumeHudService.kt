@@ -50,19 +50,7 @@ class VolumeHudService : AccessibilityService() {
         @Volatile private var activeService:VolumeHudService?=null
         fun isConnected():Boolean=activeService!=null
         fun nativeBlurRequestedNow():Boolean=activeService?.nativeBlurActive==true
-        @Volatile private var projectionWanted=false
-        internal fun wantsProjectedBlur()=projectionWanted
-        internal fun publishProjectedBlur(bitmap:android.graphics.Bitmap,rect:android.graphics.Rect){
-            val svc=activeService
-            if(svc==null||!svc.shown||svc.isLocked()||!projectionWanted){bitmap.recycle();return}
-            val sx=bitmap.width.toFloat()/rect.width().coerceAtLeast(1)
-            val sy=bitmap.height.toFloat()/rect.height().coerceAtLeast(1)
-            svc.lastSharp=bitmap;svc.lastBlur=bitmap;svc.lastCrop.set(rect);svc.lastSx=sx;svc.lastSy=sy
-            svc.capsule?.setBackdrop(bitmap,rect,sx,sy,bitmap);svc.mixer?.setBackdrop(bitmap,rect,sx,sy,bitmap)
-        }
-        internal fun clearProjectedBlur(){
-            activeService?.let{svc->svc.lastSharp=null;svc.lastBlur=null;svc.capsule?.clearBackdrop();svc.mixer?.clearBackdrop()}
-        }
+        fun windowBlurStatus():String=activeService?.backdrop?.status?:"Accessibility disconnected"
         fun testHud(onResult:((Boolean)->Unit)?=null):Boolean {
             val svc=activeService ?: return false
             svc.main.post{
@@ -116,8 +104,7 @@ class VolumeHudService : AccessibilityService() {
     private fun applyNativeBlur(){
         val lp=params ?: return
         val root=container ?: return
-        projectionWanted=shown && !isLocked() && LiveBlurCaptureService.running()
-        val requested=(shown || closing) && !isLocked() && !LiveBlurCaptureService.running() && RootlessOptions.nativeBlur(this) &&
+        val requested=(shown || closing) && !isLocked() && !RootlessOptions.capture(this) && RootlessOptions.nativeBlur(this) &&
             runCatching{wm.isCrossWindowBlurEnabled}.getOrDefault(false)
         val radius=if(requested)dp(RootlessOptions.blurRadius(this).coerceAtMost(DeviceProfile.maxBlur(this)).toFloat()) else 0
         val flag=WindowManager.LayoutParams.FLAG_BLUR_BEHIND
@@ -294,10 +281,10 @@ class VolumeHudService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if(isLocked()){backdrop.stop();if(!settings.lockscreenBar || mixer!=null)resetOverlayState()}
+        else if(RootlessOptions.capture(this))backdrop.windowChanged()
     }
     override fun onConfigurationChanged(newConfig:android.content.res.Configuration){
         super.onConfigurationChanged(newConfig)
-        LiveBlurCaptureService.stop(this)
         resetOverlayState();settings=readDisplaySettings()
         runCatching{ensureOverlay()};warmAudio()
     }
@@ -307,7 +294,7 @@ class VolumeHudService : AccessibilityService() {
     }
 
     override fun onDestroy() {
-        if(activeService===this){projectionWanted=false;activeService=null;LiveBlurCaptureService.stop(this)}
+        if(activeService===this)activeService=null
         runCatching{wm.removeCrossWindowBlurEnabledListener(blurAvailability)}
         unregisterVolumeObserver()
         unregisterSettingsListener()
@@ -588,7 +575,7 @@ private fun show(firstStepDown: Boolean?,observedStream:Int?=null): Boolean {
         main.removeCallbacks(hideWindowRunnable)
         // Freeze the last valid texture, rather than flashing the fallback while sliding out.
         backdrop.pause()
-        shown=false;projectionWanted=false;closing=true;exitStarted=SystemClock.uptimeMillis()
+        shown=false;closing=true;exitStarted=SystemClock.uptimeMillis()
         capsule?.collapse()
         main.post(hideWindowRunnable)
     }
@@ -617,7 +604,7 @@ private fun tearDown() {
             container = null
             runCatching { wm.removeView(root) }
         }
-        nativeBlurActive=false;projectionWanted=false
+        nativeBlurActive=false
         capsule = null
         params = null
         overlayReady = false

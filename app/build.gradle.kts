@@ -9,8 +9,8 @@ android {
         applicationId = "com.s23hype.iosvolume.a11y"
         minSdk = 33
         targetSdk = 36
-        versionCode = 34
-        versionName = "1.3.7-rootless-liveblur"
+        versionCode = 35
+        versionName = "1.3.8-rootless-gpublur"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
